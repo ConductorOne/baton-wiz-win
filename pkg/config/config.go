@@ -33,6 +33,12 @@ var (
 		field.WithDescription("OAuth2 token endpoint for authentication"),
 		field.WithPlaceholder("https://auth.app.wiz.io/oauth/token"),
 	)
+	wizRevokeFallbackRole = field.StringField(
+		"wiz-revoke-fallback-role-id",
+		field.WithDisplayName("Revoke fallback role ID"),
+		field.WithDescription("ID of the Wiz role to assign when a user's role is revoked. Wiz users must always hold a role, so revoking a held role fails when this is not set"),
+		field.WithPlaceholder("GLOBAL_READER"),
+	)
 	BaseURLField = field.StringField(
 		"base-url",
 		field.WithDescription("Override the Wiz API URL (for testing)"),
@@ -40,7 +46,7 @@ var (
 		field.WithExportTarget(field.ExportTargetCLIOnly),
 	)
 
-	ConfigurationFields = []field.SchemaField{wizAPIURL, wizClientID, wizClientSecret, wizAuthEndpoint, BaseURLField}
+	ConfigurationFields = []field.SchemaField{wizAPIURL, wizClientID, wizClientSecret, wizAuthEndpoint, wizRevokeFallbackRole, BaseURLField}
 
 	// FieldRelationships defines relationships between the ConfigurationFields that can be automatically validated.
 	FieldRelationships = []field.SchemaFieldRelationship{}

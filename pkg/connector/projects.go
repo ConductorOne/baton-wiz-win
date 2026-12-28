@@ -243,8 +243,13 @@ func (p *projectBuilder) addProjectAssignment(ctx context.Context, user *wiz.Use
 			current.Email, current.EffectiveRole.Name)
 	}
 
-	if err := p.client.UpdateUserProjects(ctx, current.ID, append(assigned, projectID)); err != nil {
+	updated, err := p.client.UpdateUserProjects(ctx, current.ID, append(assigned, projectID))
+	if err != nil {
 		return false, fmt.Errorf("wiz-connector: failed to assign project %q to user %q: %w", projectID, current.ID, err)
+	}
+	if !containsString(projectIDs(updated.EffectiveAssignedProjects), projectID) {
+		return false, status.Errorf(codes.FailedPrecondition,
+			"wiz-connector: Wiz accepted the update but user %q still does not have project %q; check whether SSO manages this user's projects", current.ID, projectID)
 	}
 	return false, nil
 }
@@ -268,8 +273,13 @@ func (p *projectBuilder) removeProjectAssignment(ctx context.Context, user *wiz.
 		return true, nil
 	}
 
-	if err := p.client.UpdateUserProjects(ctx, current.ID, removeString(assigned, projectID)); err != nil {
+	updated, err := p.client.UpdateUserProjects(ctx, current.ID, removeString(assigned, projectID))
+	if err != nil {
 		return false, fmt.Errorf("wiz-connector: failed to remove project %q from user %q: %w", projectID, current.ID, err)
+	}
+	if containsString(projectIDs(updated.EffectiveAssignedProjects), projectID) {
+		return false, status.Errorf(codes.FailedPrecondition,
+			"wiz-connector: Wiz accepted the update but user %q still has project %q; check whether SSO manages this user's projects", current.ID, projectID)
 	}
 	return false, nil
 }
@@ -296,8 +306,12 @@ func (p *projectBuilder) addProjectMember(ctx context.Context, user *wiz.User, p
 		return true, nil
 	}
 
-	if err := p.client.UpdateProjectMembers(ctx, projectID, field, append(others, user.ID)); err != nil {
+	updated, err := p.client.UpdateProjectMembers(ctx, projectID, field, append(others, user.ID))
+	if err != nil {
 		return false, fmt.Errorf("wiz-connector: failed to add user %q to project %q: %w", user.ID, projectID, err)
+	}
+	if !isListedMember(projectMembers(updated, field), user) {
+		return false, status.Errorf(codes.Internal, "wiz-connector: Wiz accepted the update but user %q is not in %s of project %q", user.ID, field, projectID)
 	}
 	return false, nil
 }
@@ -324,8 +338,12 @@ func (p *projectBuilder) removeProjectMember(ctx context.Context, user *wiz.User
 		return true, nil
 	}
 
-	if err := p.client.UpdateProjectMembers(ctx, projectID, field, others); err != nil {
+	updated, err := p.client.UpdateProjectMembers(ctx, projectID, field, others)
+	if err != nil {
 		return false, fmt.Errorf("wiz-connector: failed to remove user %q from project %q: %w", user.ID, projectID, err)
+	}
+	if isListedMember(projectMembers(updated, field), user) {
+		return false, status.Errorf(codes.Internal, "wiz-connector: Wiz accepted the update but user %q is still in %s of project %q", user.ID, field, projectID)
 	}
 	return false, nil
 }

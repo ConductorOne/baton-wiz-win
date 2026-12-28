@@ -18,7 +18,7 @@ While developing the connector, please fill out this form. This information is n
 
    Yes, entitlements only (no account provisioning):
 
-   * **Role member** - Grant sets the user's role (`updateUser` patch `role`), replacing the current one. Revoking a held role is refused because every Wiz user must hold a role; a role the user no longer holds revokes as already revoked.
+   * **Role member** - Grant sets the user's role (`updateUser` patch `role`), replacing the current one. Revoking a held role moves the user to `wiz-revoke-fallback-role-id`, or is refused when that is not set, because every Wiz user must hold a role; a role the user no longer holds revokes as already revoked.
    * **Project member** - Grant/revoke adds or removes the project from the user's assigned projects (`updateUser` patch `assignedProjectIds`). Refused for users with a global role.
    * **Project owner / security champion** - Grant/revoke adds or removes the user from `projectOwners` / `securityChampions` (`updateProject`).
 

@@ -43,11 +43,36 @@ func newTestClient(t *testing.T, handler func(w http.ResponseWriter, req gqlRequ
 
 func TestGetUserTreatsGraphQLNotFoundAsMissing(t *testing.T) {
 	c := newTestClient(t, func(w http.ResponseWriter, _ gqlRequest) {
-		_, _ = w.Write([]byte(`{"data":{"user":null},"errors":[{"message":"user not found","extensions":{"code":"NOT_FOUND"}}]}`))
+		_, _ = w.Write([]byte(`{"data":{"user":null},"errors":[{"message":"user not found","path":["user"],"extensions":{"code":"NOT_FOUND"}}]}`))
 	})
 	user, err := c.GetUser(context.Background(), "missing")
 	require.NoError(t, err)
 	require.Nil(t, user)
+}
+
+func TestGetUserNestedNotFoundIsAnError(t *testing.T) {
+	for name, body := range map[string]string{
+		"nested field": `{"data":{"user":{"id":"u1"}},"errors":[{"message":"x","path":["user","effectiveAssignedProjects",0],"extensions":{"code":"NOT_FOUND"}}]}`,
+		"no path":      `{"data":{"user":null},"errors":[{"message":"x","extensions":{"code":"NOT_FOUND"}}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newTestClient(t, func(w http.ResponseWriter, _ gqlRequest) {
+				_, _ = w.Write([]byte(body))
+			})
+			_, err := c.GetUser(context.Background(), "u1")
+			require.Error(t, err, "revoke would report the grant as already revoked")
+		})
+	}
+}
+
+func TestUpdateWithoutConfirmationIsAnError(t *testing.T) {
+	for _, body := range []string{`{"data":{"updateUser":null}}`, `{"data":{"updateUser":{"user":{"id":"other"}}}}`} {
+		c := newTestClient(t, func(w http.ResponseWriter, _ gqlRequest) {
+			_, _ = w.Write([]byte(body))
+		})
+		_, err := c.UpdateUserRole(context.Background(), "u1", "GLOBAL_READER")
+		require.Error(t, err)
+	}
 }
 
 func TestGetUserNullDataIsMissing(t *testing.T) {
@@ -82,6 +107,7 @@ func TestProvisioningGraphQLErrorsAreClassified(t *testing.T) {
 	for code, want := range map[string]codes.Code{
 		"NOT_FOUND":           codes.NotFound,
 		"FORBIDDEN":           codes.PermissionDenied,
+		"UNAUTHORIZED":        codes.Unauthenticated,
 		"BAD_USER_INPUT":      codes.InvalidArgument,
 		"RATE_LIMIT_EXCEEDED": codes.Unavailable,
 		"SOMETHING_ELSE":      codes.Unknown,
@@ -90,7 +116,7 @@ func TestProvisioningGraphQLErrorsAreClassified(t *testing.T) {
 			c := newTestClient(t, func(w http.ResponseWriter, _ gqlRequest) {
 				_, _ = w.Write([]byte(`{"data":null,"errors":[{"message":"x","extensions":{"code":"` + code + `"}}]}`))
 			})
-			err := c.UpdateUserRole(context.Background(), "u1", "GLOBAL_ADMIN")
+			_, err := c.UpdateUserRole(context.Background(), "u1", "GLOBAL_ADMIN")
 			require.Equal(t, want, status.Code(err))
 		})
 	}
@@ -123,7 +149,8 @@ func TestUpdateUserRoleRequestBody(t *testing.T) {
 		got = req
 		_, _ = w.Write([]byte(`{"data":{"updateUser":{"user":{"id":"u1"}}}}`))
 	})
-	require.NoError(t, c.UpdateUserRole(context.Background(), "u1", "GLOBAL_READER"))
+	_, err := c.UpdateUserRole(context.Background(), "u1", "GLOBAL_READER")
+	require.NoError(t, err)
 
 	input := got.Variables["input"].(map[string]interface{})
 	require.Equal(t, "u1", input["id"])
@@ -136,7 +163,8 @@ func TestUpdateUserProjectsSendsExplicitEmptyList(t *testing.T) {
 		got = req
 		_, _ = w.Write([]byte(`{"data":{"updateUser":{"user":{"id":"u1"}}}}`))
 	})
-	require.NoError(t, c.UpdateUserProjects(context.Background(), "u1", nil))
+	_, err := c.UpdateUserProjects(context.Background(), "u1", nil)
+	require.NoError(t, err)
 
 	input := got.Variables["input"].(map[string]interface{})
 	require.Equal(t, "u1", input["id"])
@@ -152,7 +180,8 @@ func TestUpdateProjectMembersPatchesOnlyThatField(t *testing.T) {
 		got = req
 		_, _ = w.Write([]byte(`{"data":{"updateProject":{"project":{"id":"p1"}}}}`))
 	})
-	require.NoError(t, c.UpdateProjectMembers(context.Background(), "p1", SecurityChampionsField, []string{"u1"}))
+	_, err := c.UpdateProjectMembers(context.Background(), "p1", SecurityChampionsField, []string{"u1"})
+	require.NoError(t, err)
 
 	patch := got.Variables["input"].(map[string]interface{})["patch"].(map[string]interface{})
 	require.Equal(t, map[string]interface{}{"securityChampions": []interface{}{"u1"}}, patch)
@@ -160,7 +189,7 @@ func TestUpdateProjectMembersPatchesOnlyThatField(t *testing.T) {
 
 func TestGetProjectNotFoundIsMissing(t *testing.T) {
 	c := newTestClient(t, func(w http.ResponseWriter, _ gqlRequest) {
-		_, _ = w.Write([]byte(`{"data":{"project":null},"errors":[{"message":"nope","extensions":{"code":"NOT_FOUND"}}]}`))
+		_, _ = w.Write([]byte(`{"data":{"project":null},"errors":[{"message":"nope","path":["project"],"extensions":{"code":"NOT_FOUND"}}]}`))
 	})
 	p, err := c.GetProject(context.Background(), "p1")
 	require.NoError(t, err)

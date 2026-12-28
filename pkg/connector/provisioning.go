@@ -142,6 +142,15 @@ func isSameMember(m projectMember, user *wiz.User) bool {
 	return (m.ID != "" && m.ID == user.ID) || (m.Email != "" && strings.EqualFold(m.Email, user.Email))
 }
 
+func isListedMember(members []projectMember, user *wiz.User) bool {
+	for _, m := range members {
+		if isSameMember(m, user) {
+			return true
+		}
+	}
+	return false
+}
+
 // otherMemberIDs returns the IDs of the list's members other than the user,
 // and whether the user is in the list. The update replaces the whole list, so
 // a member without an ID is an error rather than being sent as "" or dropped.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 
 	v2 "github.com/conductorone/baton-sdk/pb/c1/connector/v2"
 	"github.com/conductorone/baton-sdk/pkg/annotations"
@@ -11,6 +12,8 @@ import (
 	"github.com/conductorone/baton-sdk/pkg/connectorbuilder"
 	cfg "github.com/conductorone/baton-wiz-win/pkg/config"
 	"github.com/conductorone/baton-wiz-win/pkg/wiz"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type Connector struct {
@@ -22,13 +25,15 @@ type Connector struct {
 	// (see userBuilder.Grants).
 	syncRoles    bool
 	syncProjects bool
+
+	revokeFallbackRoleID string
 }
 
 // ResourceSyncers returns a ResourceSyncer for each resource type that should be synced from the upstream service.
 func (c *Connector) ResourceSyncers(ctx context.Context) []connectorbuilder.ResourceSyncerV2 {
 	return []connectorbuilder.ResourceSyncerV2{
 		newUserBuilder(c.client, c.syncRoles, c.syncProjects),
-		newRoleBuilder(c.client),
+		newRoleBuilder(c.client, c.revokeFallbackRoleID),
 		newProjectBuilder(c.client),
 	}
 }
@@ -51,11 +56,19 @@ func (c *Connector) Metadata(ctx context.Context) (*v2.ConnectorMetadata, error)
 // to be sure that they are valid.
 func (c *Connector) Validate(ctx context.Context) (annotations.Annotations, error) {
 	// Test the API credentials by attempting to list user roles
-	_, err := c.client.ListUserRoles(ctx, nil)
+	roles, err := c.client.ListUserRoles(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to validate Wiz API credentials: %w", err)
 	}
-	return nil, nil
+	if c.revokeFallbackRoleID == "" {
+		return nil, nil
+	}
+	for _, role := range roles.Nodes {
+		if role.ID == c.revokeFallbackRoleID {
+			return nil, nil
+		}
+	}
+	return nil, status.Errorf(codes.InvalidArgument, "wiz-connector: revoke fallback role %q does not exist in Wiz", c.revokeFallbackRoleID)
 }
 
 // New returns a new instance of the connector.
@@ -97,5 +110,7 @@ func New(ctx context.Context,
 		client:       client,
 		syncRoles:    syncRoles,
 		syncProjects: syncProjects,
+
+		revokeFallbackRoleID: strings.TrimSpace(connectorConfig.WizRevokeFallbackRoleId),
 	}, nil, nil
 }

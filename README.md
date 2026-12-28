@@ -70,7 +70,7 @@ baton resources
 
 | Entitlement | Grant | Revoke |
 | --- | --- | --- |
-| `role:<id>:member` | Sets the user's role. Wiz users hold exactly one role, so this replaces the current one. | A role the user no longer holds is already revoked. A held role is refused, because every Wiz user must hold a role; grant a different role instead. |
+| `role:<id>:member` | Sets the user's role. Wiz users hold exactly one role, so this replaces the current one. | A role the user no longer holds is already revoked. A held role is replaced with the role in `--wiz-revoke-fallback-role-id`. Without that option the revoke is refused, because every Wiz user must hold a role. |
 | `project:<id>:member` | Adds the project to the user's assigned projects. Refused for users with a global role, which already covers every project. | Removes the project from the user's assigned projects. |
 | `project:<id>:owner` / `project:<id>:champion` | Adds the user to the project's owners / security champions. | Removes the user from that list. |
 
@@ -113,6 +113,7 @@ Flags:
       --wiz-auth-endpoint string     required: OAuth2 token endpoint (e.g., https://auth.wiz.io/oauth/token) ($BATON_WIZ_AUTH_ENDPOINT)
       --wiz-client-id string         required: OAuth2 client ID for Wiz API authentication ($BATON_WIZ_CLIENT_ID)
       --wiz-client-secret string     required: OAuth2 client secret for Wiz API authentication ($BATON_WIZ_CLIENT_SECRET)
+      --wiz-revoke-fallback-role-id string  ID of the Wiz role to assign when a user's role is revoked ($BATON_WIZ_REVOKE_FALLBACK_ROLE_ID)
 
 Use "baton-wiz-win [command] --help" for more information about a command.
 ```

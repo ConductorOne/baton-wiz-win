@@ -33,10 +33,10 @@ There is also a [Wiz Insights connector](https://www.conductorone.com/docs/baton
 
 ### Provisioning behavior
 
-- **Roles**: Wiz users hold exactly one role. Granting a role replaces the user's current role. A role the user holds can't be revoked on its own; grant a different role instead.
+- **Roles**: Wiz users hold exactly one role. Granting a role replaces the user's current role. Revoking a role moves the user to the role set in `wiz-revoke-fallback-role-id`. If it isn't set, revoking a role the user holds fails.
 - **Project membership**: Granting or revoking project membership changes the user's assigned projects. This applies only to users with a project-scoped role; users with a global role already have access to every project. A user given a project-scoped role has no project access until projects are granted.
 - **Project owners and security champions**: Granting or revoking adds or removes the user from the project's owners or security champions.
-- **SSO-managed users**: If a user's role or projects come from SSO group mapping, provisioning sets a manual override in Wiz that stays in place until it's changed in Wiz.
+- **SSO-managed users**: If a user's role or projects come from SSO group mapping, provisioning sets a manual override in Wiz that stays in place until it's changed in Wiz. Changing project membership sends the user's full project list, so projects that came from SSO become part of the override.
 
 ## Gather Wiz credentials
 

@@ -23,10 +23,10 @@ type Client interface {
 	// the sync methods above are unchanged.
 	GetUser(ctx context.Context, userID string) (*User, error)
 	FindUserByEmail(ctx context.Context, email string) (*User, error)
-	UpdateUserRole(ctx context.Context, userID, roleID string) error
-	UpdateUserProjects(ctx context.Context, userID string, projectIDs []string) error
+	UpdateUserRole(ctx context.Context, userID, roleID string) (*User, error)
+	UpdateUserProjects(ctx context.Context, userID string, projectIDs []string) (*User, error)
 	GetProject(ctx context.Context, projectID string) (*Project, error)
-	UpdateProjectMembers(ctx context.Context, projectID string, field ProjectMemberField, userIDs []string) error
+	UpdateProjectMembers(ctx context.Context, projectID string, field ProjectMemberField, userIDs []string) (*Project, error)
 	LockObject(key string) func()
 }
 

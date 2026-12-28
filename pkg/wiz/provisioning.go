@@ -31,9 +31,9 @@ func graphQLErrorCode(errs []graphQLError) codes.Code {
 	switch strings.ToUpper(errs[0].Extensions.Code) {
 	case "NOT_FOUND":
 		return codes.NotFound
-	case "FORBIDDEN", "UNAUTHORIZED", "PERMISSION_DENIED":
+	case "FORBIDDEN", "PERMISSION_DENIED":
 		return codes.PermissionDenied
-	case "UNAUTHENTICATED":
+	case "UNAUTHENTICATED", "UNAUTHORIZED":
 		return codes.Unauthenticated
 	case "BAD_USER_INPUT", "INVALID_INPUT", "GRAPHQL_VALIDATION_FAILED":
 		return codes.InvalidArgument
@@ -45,12 +45,21 @@ func graphQLErrorCode(errs []graphQLError) codes.Code {
 	}
 }
 
-// isGraphQLNotFound reports whether Wiz answered with a GraphQL NOT_FOUND
-// error. A transport 404 (for example a wrong API URL) also maps to
-// codes.NotFound, so the check is on the error type, not the status code.
-func isGraphQLNotFound(err error) bool {
+// isRootNotFound reports whether every GraphQL error is a NOT_FOUND on the
+// given root field. A NOT_FOUND on a nested field, or one with no path, does
+// not say the object itself is missing. A transport 404 (for example a wrong
+// API URL) is not a *GraphQLError, so it never matches.
+func isRootNotFound(err error, rootField string) bool {
 	var gqlErr *GraphQLError
-	return errors.As(err, &gqlErr) && gqlErr.Code == codes.NotFound
+	if !errors.As(err, &gqlErr) || len(gqlErr.Errors) == 0 {
+		return false
+	}
+	for _, e := range gqlErr.Errors {
+		if !strings.EqualFold(e.Extensions.Code, "NOT_FOUND") || len(e.Path) != 1 || e.Path[0] != rootField {
+			return false
+		}
+	}
+	return true
 }
 
 // graphQLRequestClassified is graphQLRequest with GraphQL errors returned as
@@ -116,7 +125,7 @@ func (c *client) GetUser(ctx context.Context, userID string) (*User, error) {
 		User *User `json:"user"`
 	}
 	if err := c.graphQLRequestClassified(ctx, query, map[string]interface{}{"id": userID}, &result); err != nil {
-		if isGraphQLNotFound(err) {
+		if isRootNotFound(err, "user") {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("failed to get wiz user: %w", err)
@@ -180,45 +189,54 @@ func (c *client) FindUserByEmail(ctx context.Context, email string) (*User, erro
 
 const updateUserMutation = `mutation UpdateUser($input: UpdateUserInput!) {
 	updateUser(input: $input) {
-		user {
-			id
-		}
+		user {` + provisioningUserFields + `}
 	}
 }`
 
-// UpdateUserRole sets the user's role. Wiz users hold exactly one role, so
-// this replaces the current one.
-func (c *client) UpdateUserRole(ctx context.Context, userID, roleID string) error {
+// updateUser patches the user and returns the state Wiz reports after the
+// change. A response without the requested user is an error, since nothing
+// then confirms the change.
+func (c *client) updateUser(ctx context.Context, userID string, patch map[string]interface{}) (*User, error) {
 	variables := map[string]interface{}{
-		"input": map[string]interface{}{
-			"id":    userID,
-			"patch": map[string]interface{}{"role": roleID},
-		},
+		"input": map[string]interface{}{"id": userID, "patch": patch},
 	}
-	var result struct{}
+	var result struct {
+		UpdateUser struct {
+			User *User `json:"user"`
+		} `json:"updateUser"`
+	}
 	if err := c.graphQLRequestClassified(ctx, updateUserMutation, variables, &result); err != nil {
-		return fmt.Errorf("failed to update wiz user role: %w", err)
+		return nil, err
 	}
-	return nil
+	user := result.UpdateUser.User
+	if user == nil || user.ID != userID {
+		return nil, status.Errorf(codes.Internal, "wiz did not confirm the update of user %q", userID)
+	}
+	return user, nil
 }
 
-// UpdateUserProjects replaces the user's assigned projects. An empty slice is
-// sent as an explicit empty list so the last project can be removed.
-func (c *client) UpdateUserProjects(ctx context.Context, userID string, projectIDs []string) error {
+// UpdateUserRole sets the user's role and returns the updated user. Wiz users
+// hold exactly one role, so this replaces the current one.
+func (c *client) UpdateUserRole(ctx context.Context, userID, roleID string) (*User, error) {
+	user, err := c.updateUser(ctx, userID, map[string]interface{}{"role": roleID})
+	if err != nil {
+		return nil, fmt.Errorf("failed to update wiz user role: %w", err)
+	}
+	return user, nil
+}
+
+// UpdateUserProjects replaces the user's assigned projects and returns the
+// updated user. An empty slice is sent as an explicit empty list so the last
+// project can be removed.
+func (c *client) UpdateUserProjects(ctx context.Context, userID string, projectIDs []string) (*User, error) {
 	if projectIDs == nil {
 		projectIDs = []string{}
 	}
-	variables := map[string]interface{}{
-		"input": map[string]interface{}{
-			"id":    userID,
-			"patch": map[string]interface{}{"assignedProjectIds": projectIDs},
-		},
+	user, err := c.updateUser(ctx, userID, map[string]interface{}{"assignedProjectIds": projectIDs})
+	if err != nil {
+		return nil, fmt.Errorf("failed to update wiz user projects: %w", err)
 	}
-	var result struct{}
-	if err := c.graphQLRequestClassified(ctx, updateUserMutation, variables, &result); err != nil {
-		return fmt.Errorf("failed to update wiz user projects: %w", err)
-	}
-	return nil
+	return user, nil
 }
 
 // GetProject returns the project with the given ID, or nil when it does not exist.
@@ -229,7 +247,7 @@ func (c *client) GetProject(ctx context.Context, projectID string) (*Project, er
 		Project *Project `json:"project"`
 	}
 	if err := c.graphQLRequestClassified(ctx, query, map[string]interface{}{"id": projectID}, &result); err != nil {
-		if isGraphQLNotFound(err) {
+		if isRootNotFound(err, "project") {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("failed to get wiz project: %w", err)
@@ -246,19 +264,18 @@ const (
 )
 
 // UpdateProjectMembers replaces one member list (owners or security champions)
-// on a project. Only that field is patched; the rest of the project is untouched.
-func (c *client) UpdateProjectMembers(ctx context.Context, projectID string, field ProjectMemberField, userIDs []string) error {
+// on a project and returns the updated project. Only that field is patched;
+// the rest of the project is untouched.
+func (c *client) UpdateProjectMembers(ctx context.Context, projectID string, field ProjectMemberField, userIDs []string) (*Project, error) {
 	if field != ProjectOwnersField && field != SecurityChampionsField {
-		return fmt.Errorf("unsupported project member field %q", field)
+		return nil, fmt.Errorf("unsupported project member field %q", field)
 	}
 	if userIDs == nil {
 		userIDs = []string{}
 	}
 	query := `mutation UpdateProject($input: UpdateProjectInput!) {
 		updateProject(input: $input) {
-			project {
-				id
-			}
+			project {` + provisioningProjectFields + `}
 		}
 	}`
 	variables := map[string]interface{}{
@@ -267,16 +284,25 @@ func (c *client) UpdateProjectMembers(ctx context.Context, projectID string, fie
 			"patch": map[string]interface{}{string(field): userIDs},
 		},
 	}
-	var result struct{}
-	if err := c.graphQLRequestClassified(ctx, query, variables, &result); err != nil {
-		return fmt.Errorf("failed to update wiz project %s: %w", field, err)
+	var result struct {
+		UpdateProject struct {
+			Project *Project `json:"project"`
+		} `json:"updateProject"`
 	}
-	return nil
+	if err := c.graphQLRequestClassified(ctx, query, variables, &result); err != nil {
+		return nil, fmt.Errorf("failed to update wiz project %s: %w", field, err)
+	}
+	project := result.UpdateProject.Project
+	if project == nil || project.ID != projectID {
+		return nil, status.Errorf(codes.Internal, "wiz did not confirm the update of project %q", projectID)
+	}
+	return project, nil
 }
 
 // keyedLocker serializes read-modify-write updates per Wiz object. The
 // mutations replace whole lists, so two concurrent grants on the same user or
-// project would otherwise drop one another's change.
+// project would otherwise drop one another's change. The lock is per process:
+// it does not cover two connector instances writing to the same object.
 type keyedLocker struct {
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex

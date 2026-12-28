@@ -138,6 +138,13 @@
           "isRequired": true
         }
       }
+    },
+    {
+      "name": "wiz-revoke-fallback-role-id",
+      "displayName": "Revoke fallback role ID",
+      "description": "ID of the Wiz role to assign when a user's role is revoked. Wiz users must always hold a role, so revoking a held role fails when this is not set",
+      "placeholder": "GLOBAL_READER",
+      "stringField": {}
     }
   ],
   "displayName": "Wiz",

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	v2 "github.com/conductorone/baton-sdk/pb/c1/connector/v2"
+	"github.com/conductorone/baton-sdk/pkg/annotations"
 	"github.com/conductorone/baton-sdk/pkg/pagination"
 	"github.com/conductorone/baton-sdk/pkg/types/resource"
 	"github.com/conductorone/baton-wiz-win/pkg/wiz"
@@ -21,6 +22,10 @@ type fakeClient struct {
 	projects     map[string]*wiz.Project
 	listUsers    *wiz.UserConnection
 	listProjects *wiz.ProjectConnection
+	roles        []wiz.UserRole
+
+	// ignoreUpdates makes Wiz accept a change without applying it.
+	ignoreUpdates bool
 
 	emailLookups   int
 	roleUpdates    []userRoleUpdate
@@ -46,11 +51,19 @@ func (f *fakeClient) ListProjects(context.Context, *string) (*wiz.ProjectConnect
 }
 
 func (f *fakeClient) ListUserRoles(context.Context, *string) (*wiz.UserRoleConnection, error) {
-	return &wiz.UserRoleConnection{}, nil
+	return &wiz.UserRoleConnection{Nodes: f.roles}, nil
 }
 
 func (f *fakeClient) GetUser(_ context.Context, id string) (*wiz.User, error) {
-	return f.users[id], nil
+	return copyUser(f.users[id]), nil
+}
+
+func copyUser(u *wiz.User) *wiz.User {
+	if u == nil {
+		return nil
+	}
+	out := *u
+	return &out
 }
 
 func (f *fakeClient) FindUserByEmail(_ context.Context, email string) (*wiz.User, error) {
@@ -63,29 +76,48 @@ func (f *fakeClient) FindUserByEmail(_ context.Context, email string) (*wiz.User
 	return nil, nil
 }
 
-func (f *fakeClient) UpdateUserRole(_ context.Context, userID, roleID string) error {
+func (f *fakeClient) UpdateUserRole(_ context.Context, userID, roleID string) (*wiz.User, error) {
 	f.roleUpdates = append(f.roleUpdates, userRoleUpdate{userID, roleID})
-	f.users[userID].EffectiveRole.ID = roleID
-	return nil
+	if !f.ignoreUpdates {
+		f.users[userID].EffectiveRole.ID = roleID
+	}
+	return copyUser(f.users[userID]), nil
 }
 
-func (f *fakeClient) UpdateUserProjects(_ context.Context, userID string, ids []string) error {
+func (f *fakeClient) UpdateUserProjects(_ context.Context, userID string, ids []string) (*wiz.User, error) {
 	f.projectUpdates[userID] = ids
 	refs := make([]wiz.ProjectRef, 0, len(ids))
 	for _, id := range ids {
 		refs = append(refs, wiz.ProjectRef{ID: id})
 	}
-	f.users[userID].EffectiveAssignedProjects = refs
-	return nil
+	if !f.ignoreUpdates {
+		f.users[userID].EffectiveAssignedProjects = refs
+	}
+	return copyUser(f.users[userID]), nil
 }
 
 func (f *fakeClient) GetProject(_ context.Context, id string) (*wiz.Project, error) {
 	return f.projects[id], nil
 }
 
-func (f *fakeClient) UpdateProjectMembers(_ context.Context, projectID string, field wiz.ProjectMemberField, ids []string) error {
+func (f *fakeClient) UpdateProjectMembers(_ context.Context, projectID string, field wiz.ProjectMemberField, ids []string) (*wiz.Project, error) {
 	f.memberUpdates[projectID+"/"+string(field)] = ids
-	return nil
+	updated := *f.projects[projectID]
+	if f.ignoreUpdates {
+		return &updated, nil
+	}
+	if field == wiz.ProjectOwnersField {
+		updated.ProjectOwners = nil
+		for _, id := range ids {
+			updated.ProjectOwners = append(updated.ProjectOwners, wiz.ProjectOwner{ID: id})
+		}
+		return &updated, nil
+	}
+	updated.SecurityChampions = nil
+	for _, id := range ids {
+		updated.SecurityChampions = append(updated.SecurityChampions, wiz.SecurityChampion{ID: id})
+	}
+	return &updated, nil
 }
 
 func (f *fakeClient) LockObject(string) func() { return func() {} }
@@ -186,14 +218,18 @@ func TestRoleGrantAndRevoke(t *testing.T) {
 	ctx := context.Background()
 	f := newFakeClient()
 	f.users["u1"] = &wiz.User{ID: "u1", Email: "a@example.com", EffectiveRole: wiz.UserRoleRef{ID: "GLOBAL_READER"}}
-	r := newRoleBuilder(f)
+	r := newRoleBuilder(f, "")
 	principal := testPrincipal(t, "a@example.com", "u1")
 	admin := testEntitlement(t, roleResourceType, "GLOBAL_ADMIN", memberEntitlement)
 
 	grants, annos, err := r.Grant(ctx, principal, admin)
 	require.NoError(t, err)
 	require.Len(t, grants, 1)
-	require.Empty(t, annos)
+	replaced := &v2.GrantReplaced{}
+	ok, err := annos.Pick(replaced)
+	require.NoError(t, err)
+	require.True(t, ok, "the displaced role must be reported")
+	require.Equal(t, syncedRoleGrantID(t, f, "a@example.com", "GLOBAL_READER"), replaced.GetReplacedGrantId())
 	require.Equal(t, []userRoleUpdate{{"u1", "GLOBAL_ADMIN"}}, f.roleUpdates)
 
 	_, annos, err = r.Grant(ctx, principal, admin)
@@ -201,7 +237,7 @@ func TestRoleGrantAndRevoke(t *testing.T) {
 	require.True(t, annos.Contains(&v2.GrantAlreadyExists{}))
 	require.Len(t, f.roleUpdates, 1, "an existing grant must not be re-applied")
 
-	// Revoking the held role is refused: every Wiz user must hold a role.
+	// Without a fallback role, revoking the held role is refused.
 	_, err = r.Revoke(ctx, revokeGrant(principal, admin))
 	require.Equal(t, codes.FailedPrecondition, status.Code(err))
 
@@ -212,12 +248,78 @@ func TestRoleGrantAndRevoke(t *testing.T) {
 	require.True(t, annos.Contains(&v2.GrantAlreadyRevoked{}))
 }
 
+// syncedRoleGrantID returns the ID sync gives the user's grant on the role.
+func syncedRoleGrantID(t *testing.T, f *fakeClient, email, roleID string) string {
+	t.Helper()
+	u, err := resource.NewUserResource(email, userResourceType, email, nil,
+		resource.WithResourceProfile(map[string]interface{}{"role_id": roleID}))
+	require.NoError(t, err)
+	grants, _, err := newUserBuilder(f, true, true).Grants(context.Background(), u, resource.SyncOpAttrs{})
+	require.NoError(t, err)
+	require.Len(t, grants, 1)
+	return grants[0].GetId()
+}
+
+func TestRoleRevokeMovesToFallbackRole(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeClient()
+	f.users["u1"] = &wiz.User{ID: "u1", EffectiveRole: wiz.UserRoleRef{ID: "GLOBAL_ADMIN"}}
+	r := newRoleBuilder(f, "GLOBAL_READER")
+	principal := testPrincipal(t, "a@example.com", "u1")
+	admin := revokeGrant(principal, testEntitlement(t, roleResourceType, "GLOBAL_ADMIN", memberEntitlement))
+
+	annos, err := r.Revoke(ctx, admin)
+	require.NoError(t, err)
+	require.Empty(t, annos)
+	require.Equal(t, []userRoleUpdate{{"u1", "GLOBAL_READER"}}, f.roleUpdates)
+
+	annos, err = r.Revoke(ctx, admin)
+	require.NoError(t, err)
+	require.True(t, annos.Contains(&v2.GrantAlreadyRevoked{}))
+
+	_, err = r.Revoke(ctx, revokeGrant(principal, testEntitlement(t, roleResourceType, "GLOBAL_READER", memberEntitlement)))
+	require.Equal(t, codes.FailedPrecondition, status.Code(err), "the fallback role itself cannot be revoked")
+	require.Len(t, f.roleUpdates, 1)
+}
+
+func TestProvisioningFailsWhenWizDoesNotApplyTheChange(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeClient()
+	f.ignoreUpdates = true
+	f.users["u1"] = &wiz.User{
+		ID:                        "u1",
+		EffectiveRole:             wiz.UserRoleRef{ID: "PROJECT_READER", IsProjectScoped: true},
+		EffectiveAssignedProjects: []wiz.ProjectRef{{ID: "p1"}},
+	}
+	f.projects["p1"] = &wiz.Project{ID: "p1", ProjectOwners: []wiz.ProjectOwner{{ID: "u1"}}}
+	principal := testPrincipal(t, "a@example.com", "u1")
+
+	_, err := newRoleBuilder(f, "GLOBAL_READER").Revoke(ctx, revokeGrant(principal, testEntitlement(t, roleResourceType, "PROJECT_READER", memberEntitlement)))
+	require.Error(t, err)
+	for _, slug := range []string{memberEntitlement, ownerEntitlement} {
+		_, err = newProjectBuilder(f).Revoke(ctx, revokeGrant(principal, testEntitlement(t, projectResourceType, "p1", slug)))
+		require.Error(t, err, slug)
+	}
+}
+
+func TestRoleExclusionGroupRespectsSizeLimit(t *testing.T) {
+	for count, want := range map[int]bool{maxExclusionGroupSize: true, maxExclusionGroupSize + 1: false} {
+		f := newFakeClient()
+		f.roles = make([]wiz.UserRole, count)
+		ents, _, err := newRoleBuilder(f, "").StaticEntitlements(context.Background(), resource.SyncOpAttrs{})
+		require.NoError(t, err)
+		require.Len(t, ents, 1)
+		annos := annotations.Annotations(ents[0].GetAnnotations())
+		require.Equal(t, want, annos.Contains(&v2.EntitlementExclusionGroup{}), "%d roles", count)
+	}
+}
+
 func TestProvisioningMissingUser(t *testing.T) {
 	ctx := context.Background()
 	f := newFakeClient()
 	principal := testPrincipal(t, "gone@example.com", "gone")
 
-	_, _, err := newRoleBuilder(f).Grant(ctx, principal, testEntitlement(t, roleResourceType, "GLOBAL_ADMIN", memberEntitlement))
+	_, _, err := newRoleBuilder(f, "").Grant(ctx, principal, testEntitlement(t, roleResourceType, "GLOBAL_ADMIN", memberEntitlement))
 	require.Equal(t, codes.NotFound, status.Code(err))
 
 	annos, err := newProjectBuilder(f).Revoke(ctx, revokeGrant(principal, testEntitlement(t, projectResourceType, "p1", memberEntitlement)))
@@ -233,7 +335,7 @@ func TestProvisioningResolvesWizUserID(t *testing.T) {
 		f := newFakeClient()
 		// The email differs from the resource ID, so only an ID lookup can find the user.
 		f.users["u1"] = &wiz.User{ID: "u1", Email: "renamed@example.com"}
-		_, _, err := newRoleBuilder(f).Grant(ctx, testProfilePrincipal(t, "a@example.com", "u1"), admin)
+		_, _, err := newRoleBuilder(f, "").Grant(ctx, testProfilePrincipal(t, "a@example.com", "u1"), admin)
 		require.NoError(t, err)
 		require.Equal(t, []userRoleUpdate{{"u1", "GLOBAL_ADMIN"}}, f.roleUpdates)
 		require.Zero(t, f.emailLookups, "a recorded Wiz user ID must not trigger an email search")
@@ -242,7 +344,7 @@ func TestProvisioningResolvesWizUserID(t *testing.T) {
 	t.Run("email fallback for principals synced before the ID was recorded", func(t *testing.T) {
 		f := newFakeClient()
 		f.users["u1"] = &wiz.User{ID: "u1", Email: "A@example.com"}
-		_, _, err := newRoleBuilder(f).Grant(ctx, testPrincipal(t, "a@example.com", ""), admin)
+		_, _, err := newRoleBuilder(f, "").Grant(ctx, testPrincipal(t, "a@example.com", ""), admin)
 		require.NoError(t, err)
 		require.Equal(t, []userRoleUpdate{{"u1", "GLOBAL_ADMIN"}}, f.roleUpdates)
 		require.Equal(t, 1, f.emailLookups)
