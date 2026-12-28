@@ -41,7 +41,7 @@ func resolveWizUserID(ctx context.Context, c wiz.Client, principal *v2.Resource)
 		return "", status.Errorf(codes.InvalidArgument, "wiz-connector: only Wiz users can be provisioned, got principal type %q", principal.GetId().GetResourceType())
 	}
 
-	if userID := principalWizUserID(principal); userID != "" {
+	if userID, _ := resource.GetProfileStringValue(resource.GetProfile(principal), profileUserIDKey); userID != "" {
 		return userID, nil
 	}
 
@@ -49,14 +49,33 @@ func resolveWizUserID(ctx context.Context, c wiz.Client, principal *v2.Resource)
 	if email == "" {
 		return "", status.Error(codes.InvalidArgument, "wiz-connector: principal has no user ID or email")
 	}
-	user, err := c.FindUserByEmail(ctx, email)
-	if err != nil {
-		return "", fmt.Errorf("wiz-connector: failed to find user %q: %w", email, err)
+	return findWizUserID(ctx, c, email)
+}
+
+func findWizUserID(ctx context.Context, c wiz.Client, email string) (string, error) {
+	cursor := ""
+	for {
+		page, err := c.SearchUsers(ctx, email, cursor)
+		if err != nil {
+			return "", fmt.Errorf("wiz-connector: failed to find user %q: %w", email, err)
+		}
+		for _, user := range page.Nodes {
+			if strings.EqualFold(user.Email, email) {
+				return user.ID, nil
+			}
+		}
+		next, err := wiz.NextPageToken(page.PageInfo)
+		if err != nil {
+			return "", fmt.Errorf("wiz-connector: failed to find user %q: %w", email, err)
+		}
+		if next == "" {
+			return "", &userNotFoundError{userID: email}
+		}
+		if next == cursor {
+			return "", status.Error(codes.Internal, "wiz-connector: wiz returned the same cursor twice")
+		}
+		cursor = next
 	}
-	if user == nil {
-		return "", &userNotFoundError{userID: email}
-	}
-	return user.ID, nil
 }
 
 func getWizUser(ctx context.Context, c wiz.Client, userID string) (*wiz.User, error) {
@@ -70,23 +89,11 @@ func getWizUser(ctx context.Context, c wiz.Client, userID string) (*wiz.User, er
 	return user, nil
 }
 
-func principalWizUserID(principal *v2.Resource) string {
-	if id := principal.GetExternalId().GetId(); id != "" { //nolint:staticcheck // Deprecated, but sync still sets it.
-		return id
-	}
-	id, _ := resource.GetProfileStringValue(resource.GetProfile(principal), profileUserIDKey)
-	return id
-}
-
+// entitlementSlug reads the slug from the entitlement ID, because the slug
+// field can be edited in C1.
 func entitlementSlug(e *v2.Entitlement) string {
-	if s := e.GetSlug(); s != "" {
-		return s
-	}
 	id := e.GetId()
-	if i := strings.LastIndex(id, ":"); i >= 0 {
-		return id[i+1:]
-	}
-	return id
+	return id[strings.LastIndex(id, ":")+1:]
 }
 
 func profileStrings(r *v2.Resource, key string) []string {
@@ -115,18 +122,30 @@ func roleAssignment(user *wiz.User) (wiz.UserRBACInput, error) {
 			"wiz-connector: user %q has %d role assignments in Wiz; only users with one can be changed", user.ID, len(user.RBAC))
 	}
 	if len(user.RBAC) == 0 {
-		return wiz.UserRBACInput{Role: user.EffectiveRole.ID}, nil
+		return wiz.UserRBACInput{
+			Role:             user.EffectiveRole.ID,
+			AssignedProjects: projectIDs(user.EffectiveAssignedProjects),
+		}, nil
 	}
 	return rbacInput(user.RBAC[0]), nil
 }
 
 func rbacInput(r wiz.UserRBAC) wiz.UserRBACInput {
-	in := wiz.UserRBACInput{Role: r.Role.ID}
-	if r.AssignedProjects != nil {
-		in.AssignedProjects = projectIDs(r.AssignedProjects)
-	}
+	in := wiz.UserRBACInput{Role: r.Role.ID, AssignedProjects: projectIDs(r.AssignedProjects)}
 	for _, g := range r.AssignedTenantGroups {
 		in.AssignedTenantGroups = append(in.AssignedTenantGroups, g.ID)
 	}
 	return in
+}
+
+// projectIDs keeps nil, which means every project, apart from an empty list.
+func projectIDs(refs []wiz.ProjectRef) []string {
+	if refs == nil {
+		return nil
+	}
+	ids := make([]string, 0, len(refs))
+	for _, r := range refs {
+		ids = append(ids, r.ID)
+	}
+	return ids
 }

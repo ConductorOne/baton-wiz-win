@@ -135,20 +135,21 @@ func (r *roleBuilder) Grant(ctx context.Context, principal *v2.Resource, entitle
 		return []*v2.Grant{g}, annotations.New(&v2.GrantAlreadyExists{}), nil
 	}
 
-	if _, err := roleAssignment(current); err != nil {
+	assignment, err := roleAssignment(current)
+	if err != nil {
 		return nil, nil, err
 	}
 	role, err := r.client.GetUserRole(ctx, roleID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("wiz-connector: failed to get role %q: %w", roleID, err)
 	}
-	if role == nil {
-		return nil, nil, status.Errorf(codes.NotFound, "wiz-connector: role %q not found", roleID)
-	}
 
-	assignment := wiz.UserRBACInput{Role: roleID}
-	if role.IsProjectScoped {
-		assignment.AssignedProjects = projectIDs(current.EffectiveAssignedProjects)
+	assignment.Role = roleID
+	switch {
+	case !role.IsProjectScoped:
+		assignment.AssignedProjects = nil
+	case !current.EffectiveRole.IsProjectScoped:
+		assignment.AssignedProjects = []string{}
 	}
 	updated, err := r.client.UpdateUserRBAC(ctx, current.ID, []wiz.UserRBACInput{assignment})
 	if err != nil {
@@ -218,7 +219,7 @@ func (r *roleBuilder) Revoke(ctx context.Context, g *v2.Grant) (annotations.Anno
 	}
 	if updated.EffectiveRole.ID == roleID {
 		return nil, status.Errorf(codes.FailedPrecondition,
-			"wiz-connector: Wiz accepted the update but user %q still has role %q; check whether the identity provider also assigns it", current.ID, roleID)
+			"wiz-connector: role %q assigned in Wiz was removed, but user %q still has it from the identity provider; remove it there", roleID, current.ID)
 	}
 	return nil, nil
 }

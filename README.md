@@ -76,6 +76,8 @@ baton resources
 
 For SSO users, a grant is a manual override of the role from the identity provider. The identity provider in Wiz must allow manual role overrides.
 
+The connector refuses to change users with more than one role assignment, and to change the projects of a user whose project-scoped role covers every project.
+
 `baton-wiz-win` does not support account provisioning.
 
 # Contributing, Support and Issues

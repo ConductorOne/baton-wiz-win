@@ -72,25 +72,19 @@ type UserRoleConnection struct {
 	PageInfo PageInfo   `json:"pageInfo"`
 }
 
-// ProjectOwner represents an owner of a project.
-type ProjectOwner struct {
-	ID    string `json:"id"`
-	Email string `json:"email"`
-}
-
-// SecurityChampion represents a security champion for a project.
-type SecurityChampion struct {
+// ProjectMember represents an owner or a security champion of a project.
+type ProjectMember struct {
 	ID    string `json:"id"`
 	Email string `json:"email"`
 }
 
 // Project represents a Wiz project/workspace.
 type Project struct {
-	ID                string             `json:"id"`
-	Name              string             `json:"name"`
-	Description       string             `json:"description"`
-	ProjectOwners     []ProjectOwner     `json:"projectOwners"`
-	SecurityChampions []SecurityChampion `json:"securityChampions"`
+	ID                string          `json:"id"`
+	Name              string          `json:"name"`
+	Description       string          `json:"description"`
+	ProjectOwners     []ProjectMember `json:"projectOwners"`
+	SecurityChampions []ProjectMember `json:"securityChampions"`
 }
 
 // ProjectConnection represents a paginated list of projects.

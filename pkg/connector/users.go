@@ -105,7 +105,6 @@ func (u *userBuilder) List(ctx context.Context, parentResourceID *v2.ResourceId,
 			},
 			resource.WithResourceProfile(profile),
 			resource.WithResourceStatus(v2.Status_RESOURCE_STATUS_ENABLED, ""),
-			resource.WithExternalID(&v2.ExternalId{Id: user.ID}),
 		)
 		if err != nil {
 			return nil, nil, fmt.Errorf("wiz-connector: failed to create user resource: %w", err)

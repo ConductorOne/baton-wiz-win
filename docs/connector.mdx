@@ -37,6 +37,7 @@ There is also a [Wiz Insights connector](https://www.conductorone.com/docs/baton
 - **Project membership**: Granting or revoking project membership changes the user's assigned projects. Granting a project to a user with a global role fails. Grant a project-scoped role first. A user given a project-scoped role has no project access until projects are granted.
 - **Project owners and security champions**: Granting or revoking adds or removes the user from the project's owners or security champions.
 - **SSO users**: A grant is a manual override of the role and projects from your identity provider. Granting a project to an SSO user also fixes their current role, so later role changes in your identity provider don't apply until the role is revoked in C1. The identity provider settings in Wiz must allow manual role overrides.
+- **Not supported**: C1 can't change the role or projects of a user with more than one role assignment in Wiz, or the projects of a user whose project-scoped role covers every project. Change these users in Wiz.
 
 ## Gather Wiz credentials
 

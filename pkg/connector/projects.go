@@ -242,6 +242,9 @@ func (p *projectBuilder) addProjectAssignment(ctx context.Context, userID, proje
 			"wiz-connector: user %q has role %q, which is not project-scoped; grant a project-scoped role before assigning projects",
 			current.ID, current.EffectiveRole.ID)
 	}
+	if assigned == nil {
+		return false, allProjectsError(current.ID)
+	}
 	assignment, err := roleAssignment(current)
 	if err != nil {
 		return false, err
@@ -274,6 +277,9 @@ func (p *projectBuilder) removeProjectAssignment(ctx context.Context, userID, pr
 	}
 
 	assigned := projectIDs(current.EffectiveAssignedProjects)
+	if assigned == nil && current.EffectiveRole.IsProjectScoped {
+		return false, allProjectsError(current.ID)
+	}
 	if !slices.Contains(assigned, projectID) {
 		return true, nil
 	}
@@ -296,6 +302,11 @@ func (p *projectBuilder) removeProjectAssignment(ctx context.Context, userID, pr
 			"wiz-connector: Wiz accepted the update but user %q still has project %q; check whether SSO manages this user's projects", current.ID, projectID)
 	}
 	return false, nil
+}
+
+func allProjectsError(userID string) error {
+	return status.Errorf(codes.FailedPrecondition,
+		"wiz-connector: user %q has access to every project; limit their projects in Wiz before changing one", userID)
 }
 
 // addProjectMember reports whether the user was already an owner or champion.
@@ -379,24 +390,11 @@ func newProjectBuilder(client wiz.Client, updateMu *sync.Mutex) *projectBuilder 
 	return &projectBuilder{client: client, updateMu: updateMu}
 }
 
-func projectIDs(refs []wiz.ProjectRef) []string {
-	ids := make([]string, 0, len(refs))
-	for _, r := range refs {
-		ids = append(ids, r.ID)
-	}
-	return ids
-}
-
-type projectMember struct {
-	ID    string
-	Email string
-}
-
-func isSameMember(m projectMember, user *wiz.User) bool {
+func isSameMember(m wiz.ProjectMember, user *wiz.User) bool {
 	return (m.ID != "" && m.ID == user.ID) || (m.Email != "" && strings.EqualFold(m.Email, user.Email))
 }
 
-func isListedMember(members []projectMember, user *wiz.User) bool {
+func isListedMember(members []wiz.ProjectMember, user *wiz.User) bool {
 	for _, m := range members {
 		if isSameMember(m, user) {
 			return true
@@ -407,7 +405,7 @@ func isListedMember(members []projectMember, user *wiz.User) bool {
 
 // otherMemberIDs fails on a member without an ID, because the update replaces
 // the whole list and would drop them.
-func otherMemberIDs(members []projectMember, user *wiz.User) ([]string, error) {
+func otherMemberIDs(members []wiz.ProjectMember, user *wiz.User) ([]string, error) {
 	ids := make([]string, 0, len(members))
 	for _, m := range members {
 		if isSameMember(m, user) {
@@ -421,16 +419,9 @@ func otherMemberIDs(members []projectMember, user *wiz.User) ([]string, error) {
 	return ids, nil
 }
 
-func projectMembers(project *wiz.Project, field wiz.ProjectMemberField) []projectMember {
-	var out []projectMember
+func projectMembers(project *wiz.Project, field wiz.ProjectMemberField) []wiz.ProjectMember {
 	if field == wiz.ProjectOwnersField {
-		for _, o := range project.ProjectOwners {
-			out = append(out, projectMember{ID: o.ID, Email: o.Email})
-		}
-		return out
+		return project.ProjectOwners
 	}
-	for _, c := range project.SecurityChampions {
-		out = append(out, projectMember{ID: c.ID, Email: c.Email})
-	}
-	return out
+	return project.SecurityChampions
 }
