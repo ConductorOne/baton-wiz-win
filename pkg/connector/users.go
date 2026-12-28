@@ -12,6 +12,8 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+const profileUserIDKey = "user_id"
+
 type userBuilder struct {
 	client wiz.Client
 
@@ -103,7 +105,6 @@ func (u *userBuilder) List(ctx context.Context, parentResourceID *v2.ResourceId,
 			},
 			resource.WithResourceProfile(profile),
 			resource.WithResourceStatus(v2.Status_RESOURCE_STATUS_ENABLED, ""),
-			// The stable Wiz user ID, used by Grant/Revoke to address the user.
 			resource.WithExternalID(&v2.ExternalId{Id: user.ID}),
 		)
 		if err != nil {

@@ -19,10 +19,10 @@
                 "permission": "read:users"
               },
               {
-                "permission": "write:users"
+                "permission": "admin:users"
               },
               {
-                "permission": "write:projects"
+                "permission": "admin:projects"
               }
             ]
           },
@@ -44,10 +44,10 @@
             "permission": "read:users"
           },
           {
-            "permission": "write:users"
+            "permission": "admin:users"
           },
           {
-            "permission": "write:projects"
+            "permission": "admin:projects"
           }
         ]
       }
@@ -67,7 +67,7 @@
                 "permission": "read:users"
               },
               {
-                "permission": "write:users"
+                "permission": "admin:users"
               }
             ]
           },
@@ -86,7 +86,7 @@
             "permission": "read:users"
           },
           {
-            "permission": "write:users"
+            "permission": "admin:users"
           }
         ]
       }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/conductorone/baton-sdk/pkg/uhttp"
 	"golang.org/x/oauth2"
@@ -19,12 +20,10 @@ type Client interface {
 	ListProjects(ctx context.Context, cursor *string) (*ProjectConnection, error)
 	ListUserRoles(ctx context.Context, cursor *string) (*UserRoleConnection, error)
 
-	// Provisioning methods return classified GraphQL errors (see GraphQLError).
-	// The sync methods above return them as codes.Unknown.
 	GetUser(ctx context.Context, userID string) (*User, error)
 	FindUserByEmail(ctx context.Context, email string) (*User, error)
-	UpdateUserRole(ctx context.Context, userID, roleID string) (*User, error)
-	UpdateUserProjects(ctx context.Context, userID string, projectIDs []string) (*User, error)
+	GetUserRole(ctx context.Context, roleID string) (*UserRoleRef, error)
+	UpdateUserRBAC(ctx context.Context, userID string, rbac []UserRBACInput) (*User, error)
 	GetProject(ctx context.Context, projectID string) (*Project, error)
 	UpdateProjectMembers(ctx context.Context, projectID string, field ProjectMemberField, userIDs []string) (*Project, error)
 	LockObject(key string) func()
@@ -80,8 +79,6 @@ func (c *client) graphQLRequest(ctx context.Context, query string, variables map
 	return nil
 }
 
-// doGraphQL posts a GraphQL query, decodes its data into result and returns
-// any GraphQL errors from the response body.
 func (c *client) doGraphQL(ctx context.Context, query string, variables map[string]interface{}, result interface{}) ([]graphQLError, error) {
 	requestBody := map[string]interface{}{
 		"query":     query,
@@ -109,7 +106,6 @@ func (c *client) doGraphQL(ctx context.Context, query string, variables map[stri
 		defer resp.Body.Close()
 	}
 	if err != nil {
-		// Keep the GraphQL error text from non-2xx responses for debugging.
 		if len(gqlResp.Errors) > 0 {
 			return nil, fmt.Errorf("failed to execute request: %w: %+v", err, gqlResp.Errors)
 		}
@@ -236,4 +232,233 @@ func (c *client) ListUserRoles(ctx context.Context, cursor *string) (*UserRoleCo
 	}
 
 	return connection, nil
+}
+
+func (c *client) graphQLRequestClassified(ctx context.Context, query string, variables map[string]interface{}, result interface{}) error {
+	gqlErrs, err := c.doGraphQL(ctx, query, variables, result)
+	if err != nil {
+		return err
+	}
+	if len(gqlErrs) > 0 {
+		return &GraphQLError{Code: graphQLErrorCode(gqlErrs), Errors: gqlErrs}
+	}
+	return nil
+}
+
+const provisioningUserFields = `
+	id
+	email
+	name
+	effectiveRole {
+		id
+		name
+		isProjectScoped
+	}
+	effectiveAssignedProjects {
+		id
+		name
+	}
+	rbac {
+		role {
+			id
+			name
+			isProjectScoped
+		}
+		assignedProjects {
+			id
+			name
+		}
+		assignedTenantGroups {
+			id
+		}
+	}
+`
+
+const provisioningProjectFields = `
+	id
+	name
+	description
+	projectOwners {
+		id
+		email
+	}
+	securityChampions {
+		id
+		email
+	}
+`
+
+// GetUser returns the user with the given Wiz user ID, or nil when it does not exist.
+func (c *client) GetUser(ctx context.Context, userID string) (*User, error) {
+	query := `query GetUser($id: ID!) { user(id: $id) {` + provisioningUserFields + `} }`
+
+	var result struct {
+		User *User `json:"user"`
+	}
+	if err := c.graphQLRequestClassified(ctx, query, map[string]interface{}{"id": userID}, &result); err != nil {
+		if isRootNotFound(err, "user") {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("failed to get wiz user: %w", err)
+	}
+	return result.User, nil
+}
+
+// FindUserByEmail returns the user with that exact email, ignoring case, or nil when it does not exist.
+func (c *client) FindUserByEmail(ctx context.Context, email string) (*User, error) {
+	query := `query FindUser($first: Int, $after: String, $filterBy: UserFilters) {
+		users(first: $first, after: $after, filterBy: $filterBy) {
+			nodes {` + provisioningUserFields + `}
+			pageInfo {
+				endCursor
+				hasNextPage
+			}
+		}
+	}`
+
+	cursor := ""
+	for {
+		variables := map[string]interface{}{
+			"first":    100,
+			"filterBy": map[string]interface{}{"search": email},
+		}
+		if cursor != "" {
+			variables["after"] = cursor
+		}
+
+		var result struct {
+			Users UserConnection `json:"users"`
+		}
+		if err := c.graphQLRequestClassified(ctx, query, variables, &result); err != nil {
+			return nil, fmt.Errorf("failed to search wiz users: %w", err)
+		}
+
+		for i := range result.Users.Nodes {
+			if strings.EqualFold(result.Users.Nodes[i].Email, email) {
+				return &result.Users.Nodes[i], nil
+			}
+		}
+
+		next, err := NextPageToken(result.Users.PageInfo)
+		if err != nil {
+			return nil, fmt.Errorf("failed to search wiz users: %w", err)
+		}
+		if next == "" {
+			return nil, nil
+		}
+		if next == cursor {
+			return nil, status.Error(codes.Internal, "failed to search wiz users: wiz returned the same cursor twice")
+		}
+		cursor = next
+	}
+}
+
+// GetUserRole returns the role with the given ID, or nil when it does not exist.
+func (c *client) GetUserRole(ctx context.Context, roleID string) (*UserRoleRef, error) {
+	query := `query GetUserRole($id: ID!) { userRole(id: $id) { id name isProjectScoped } }`
+
+	var result struct {
+		UserRole *UserRoleRef `json:"userRole"`
+	}
+	if err := c.graphQLRequestClassified(ctx, query, map[string]interface{}{"id": roleID}, &result); err != nil {
+		if isRootNotFound(err, "userRole") {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("failed to get wiz role: %w", err)
+	}
+	return result.UserRole, nil
+}
+
+// UpdateUserRBAC replaces the user's role assignments and returns the updated user.
+func (c *client) UpdateUserRBAC(ctx context.Context, userID string, rbac []UserRBACInput) (*User, error) {
+	if rbac == nil {
+		rbac = []UserRBACInput{}
+	}
+	query := `mutation UpdateUser($input: UpdateUserInputV2!) {
+		updateUserV2(input: $input) {
+			user {` + provisioningUserFields + `}
+		}
+	}`
+	variables := map[string]interface{}{
+		"input": map[string]interface{}{
+			"id":          userID,
+			"patchStrict": map[string]interface{}{"rbac": rbac},
+		},
+	}
+	var result struct {
+		UpdateUser struct {
+			User *User `json:"user"`
+		} `json:"updateUserV2"`
+	}
+	if err := c.graphQLRequestClassified(ctx, query, variables, &result); err != nil {
+		return nil, fmt.Errorf("failed to update wiz user role assignments: %w", err)
+	}
+	user := result.UpdateUser.User
+	if user == nil || user.ID != userID {
+		return nil, status.Errorf(codes.Internal, "wiz did not confirm the update of user %q", userID)
+	}
+	return user, nil
+}
+
+// GetProject returns the project with the given ID, or nil when it does not exist.
+func (c *client) GetProject(ctx context.Context, projectID string) (*Project, error) {
+	query := `query GetProject($id: ID!) { project(id: $id) {` + provisioningProjectFields + `} }`
+
+	var result struct {
+		Project *Project `json:"project"`
+	}
+	if err := c.graphQLRequestClassified(ctx, query, map[string]interface{}{"id": projectID}, &result); err != nil {
+		if isRootNotFound(err, "project") {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("failed to get wiz project: %w", err)
+	}
+	return result.Project, nil
+}
+
+// ProjectMemberField names a project list a user can be added to.
+type ProjectMemberField string
+
+const (
+	ProjectOwnersField     ProjectMemberField = "projectOwners"
+	SecurityChampionsField ProjectMemberField = "securityChampions"
+)
+
+// UpdateProjectMembers replaces the project's owners or security champions and returns the updated project.
+func (c *client) UpdateProjectMembers(ctx context.Context, projectID string, field ProjectMemberField, userIDs []string) (*Project, error) {
+	if field != ProjectOwnersField && field != SecurityChampionsField {
+		return nil, fmt.Errorf("unsupported project member field %q", field)
+	}
+	if userIDs == nil {
+		userIDs = []string{}
+	}
+	query := `mutation UpdateProject($input: UpdateProjectInput!) {
+		updateProject(input: $input) {
+			project {` + provisioningProjectFields + `}
+		}
+	}`
+	variables := map[string]interface{}{
+		"input": map[string]interface{}{
+			"id":    projectID,
+			"patch": map[string]interface{}{string(field): userIDs},
+		},
+	}
+	var result struct {
+		UpdateProject struct {
+			Project *Project `json:"project"`
+		} `json:"updateProject"`
+	}
+	if err := c.graphQLRequestClassified(ctx, query, variables, &result); err != nil {
+		return nil, fmt.Errorf("failed to update wiz project %s: %w", field, err)
+	}
+	project := result.UpdateProject.Project
+	if project == nil || project.ID != projectID {
+		return nil, status.Errorf(codes.Internal, "wiz did not confirm the update of project %q", projectID)
+	}
+	return project, nil
+}
+
+// LockObject locks one Wiz user or project in this process and returns the unlock function.
+func (c *client) LockObject(key string) func() {
+	return c.locker.lock(key)
 }

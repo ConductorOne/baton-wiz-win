@@ -16,15 +16,15 @@ While developing the connector, please fill out this form. This information is n
 
    Yes, entitlements only (no account provisioning):
 
-   * **Role member** - Grant sets the user's role (`updateUser` patch `role`), replacing the current one. Revoking a held role moves the user to `wiz-revoke-fallback-role-id`, or is refused when that is not set, because every Wiz user must hold a role; a role the user no longer holds revokes as already revoked.
-   * **Project member** - Grant/revoke adds or removes the project from the user's assigned projects (`updateUser` patch `assignedProjectIds`). Refused for users with a global role.
+   * **Role member** - Grant sets the user's role assignment (`updateUserV2`, `rbac`). Revoke removes it, and the user goes back to the role from the identity provider or to no role.
+   * **Project member** - Grant/revoke adds or removes the project from the user's assigned projects in `rbac` (`updateUserV2`). Refused for users with a global role.
    * **Project owner / security champion** - Grant/revoke adds or removes the user from `projectOwners` / `securityChampions` (`updateProject`).
 
 ## Connector credentials 
 
 1. What credentials or information are needed to set up the connector? (For example, API key, client ID and secret, domain, etc.)
 
-   The connector requires four pieces of information, plus an optional revoke fallback role ID:
+   The connector requires four pieces of information:
    
    * **Wiz API URL** - The GraphQL API endpoint for your Wiz region (e.g., `https://api.us83.app.wiz.io/graphql`)
    * **OAuth2 Client ID** - The service account's client ID
@@ -58,7 +58,7 @@ While developing the connector, please fill out this form. This information is n
    
    **Is the list of scopes or permissions different to sync (read) versus provision (read-write)?**
    
-   Yes. Sync needs only read permissions. Provisioning also needs `write:users` (roles and project membership) and `write:projects` (project owners and security champions).
+   Yes. Sync needs only read permissions. Provisioning also needs `admin:users` (roles and project membership) and `admin:projects` (project owners and security champions).
    
    **What level of access or permissions does the user need in order to create the credentials?**
    

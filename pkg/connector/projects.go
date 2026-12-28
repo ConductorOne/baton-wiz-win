@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	v2 "github.com/conductorone/baton-sdk/pb/c1/connector/v2"
 	"github.com/conductorone/baton-sdk/pkg/annotations"
@@ -15,9 +16,15 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// projectBuilder syncs Wiz projects. Owner and champion grants come from the
-// project; member grants are emitted by userBuilder from each user's assigned
-// projects.
+const (
+	ownerEntitlement    = "owner"
+	championEntitlement = "champion"
+
+	profileOwnerEmailsKey    = "owner_emails"
+	profileChampionEmailsKey = "champion_emails"
+)
+
+// projectBuilder syncs Wiz projects. Member grants come from userBuilder.
 type projectBuilder struct {
 	client wiz.Client
 }
@@ -43,9 +50,6 @@ func (p *projectBuilder) List(ctx context.Context, parentResourceID *v2.Resource
 	}
 
 	for _, project := range resp.Nodes {
-		// Owners and champions are kept on the profile so Grants needs no
-		// per-project lookup. They are stored by email because the user
-		// resource ID is the email.
 		owners := make([]interface{}, 0, len(project.ProjectOwners))
 		for _, o := range project.ProjectOwners {
 			if o.Email != "" {
@@ -125,8 +129,7 @@ func (p *projectBuilder) Entitlements(ctx context.Context, res *v2.Resource, _ r
 	return nil, nil, nil
 }
 
-// Grants returns owner and security champion grants for the project, read
-// from the profile written during List.
+// Grants returns owner and security champion grants from the profile written during List.
 func (p *projectBuilder) Grants(ctx context.Context, res *v2.Resource, attr resource.SyncOpAttrs) ([]*v2.Grant, *resource.SyncOpResults, error) {
 	var grants []*v2.Grant
 	for _, entry := range []struct {
@@ -218,14 +221,11 @@ func (p *projectBuilder) Revoke(ctx context.Context, g *v2.Grant) (annotations.A
 	return nil, nil
 }
 
-// addProjectAssignment adds the project to the user's assigned projects and
-// reports whether it was already assigned. Assigned projects only scope users
-// with a project-scoped role; a global role already covers every project.
+// addProjectAssignment reports whether the project was already assigned.
 func (p *projectBuilder) addProjectAssignment(ctx context.Context, userID, projectID string) (bool, error) {
 	unlock := p.client.LockObject("user:" + userID)
 	defer unlock()
 
-	// Read under the lock so a concurrent change to the same user is not overwritten.
 	current, err := getWizUser(ctx, p.client, userID)
 	if err != nil {
 		return false, err
@@ -237,11 +237,17 @@ func (p *projectBuilder) addProjectAssignment(ctx context.Context, userID, proje
 	}
 	if !current.EffectiveRole.IsProjectScoped {
 		return false, status.Errorf(codes.FailedPrecondition,
-			"wiz-connector: user %q has the global role %q, which already covers every project; grant a project-scoped role before assigning projects",
-			current.Email, current.EffectiveRole.Name)
+			"wiz-connector: user %q has role %q, which is not project-scoped; grant a project-scoped role before assigning projects",
+			current.ID, current.EffectiveRole.ID)
 	}
+	assignment, err := roleAssignment(current)
+	if err != nil {
+		return false, err
+	}
+	assigned = append(assigned, projectID)
+	assignment.AssignedProjects = assigned
 
-	updated, err := p.client.UpdateUserProjects(ctx, current.ID, append(assigned, projectID))
+	updated, err := p.client.UpdateUserRBAC(ctx, current.ID, []wiz.UserRBACInput{assignment})
 	if err != nil {
 		return false, fmt.Errorf("wiz-connector: failed to assign project %q to user %q: %w", projectID, current.ID, err)
 	}
@@ -252,8 +258,7 @@ func (p *projectBuilder) addProjectAssignment(ctx context.Context, userID, proje
 	return false, nil
 }
 
-// removeProjectAssignment removes the project from the user's assigned
-// projects and reports whether it was already absent.
+// removeProjectAssignment reports whether the project was already absent.
 func (p *projectBuilder) removeProjectAssignment(ctx context.Context, userID, projectID string) (bool, error) {
 	unlock := p.client.LockObject("user:" + userID)
 	defer unlock()
@@ -271,7 +276,12 @@ func (p *projectBuilder) removeProjectAssignment(ctx context.Context, userID, pr
 		return true, nil
 	}
 
-	updated, err := p.client.UpdateUserProjects(ctx, current.ID, slices.DeleteFunc(assigned, func(id string) bool { return id == projectID }))
+	assignment, err := roleAssignment(current)
+	if err != nil {
+		return false, err
+	}
+	assignment.AssignedProjects = slices.DeleteFunc(assigned, func(id string) bool { return id == projectID })
+	updated, err := p.client.UpdateUserRBAC(ctx, current.ID, []wiz.UserRBACInput{assignment})
 	if err != nil {
 		return false, fmt.Errorf("wiz-connector: failed to remove project %q from user %q: %w", projectID, current.ID, err)
 	}
@@ -282,8 +292,7 @@ func (p *projectBuilder) removeProjectAssignment(ctx context.Context, userID, pr
 	return false, nil
 }
 
-// addProjectMember adds the user to the project's owners or security
-// champions and reports whether the user was already listed.
+// addProjectMember reports whether the user was already an owner or champion.
 func (p *projectBuilder) addProjectMember(ctx context.Context, userID, projectID string, field wiz.ProjectMemberField) (bool, error) {
 	user, err := getWizUser(ctx, p.client, userID)
 	if err != nil {
@@ -320,8 +329,7 @@ func (p *projectBuilder) addProjectMember(ctx context.Context, userID, projectID
 	return false, nil
 }
 
-// removeProjectMember removes the user from the project's owners or security
-// champions and reports whether the user was already absent.
+// removeProjectMember reports whether the user was already absent.
 func (p *projectBuilder) removeProjectMember(ctx context.Context, userID, projectID string, field wiz.ProjectMemberField) (bool, error) {
 	user, err := getWizUser(ctx, p.client, userID)
 	if err != nil {
@@ -363,4 +371,60 @@ func (p *projectBuilder) removeProjectMember(ctx context.Context, userID, projec
 
 func newProjectBuilder(client wiz.Client) *projectBuilder {
 	return &projectBuilder{client: client}
+}
+
+func projectIDs(refs []wiz.ProjectRef) []string {
+	ids := make([]string, 0, len(refs))
+	for _, r := range refs {
+		ids = append(ids, r.ID)
+	}
+	return ids
+}
+
+type projectMember struct {
+	ID    string
+	Email string
+}
+
+func isSameMember(m projectMember, user *wiz.User) bool {
+	return (m.ID != "" && m.ID == user.ID) || (m.Email != "" && strings.EqualFold(m.Email, user.Email))
+}
+
+func isListedMember(members []projectMember, user *wiz.User) bool {
+	for _, m := range members {
+		if isSameMember(m, user) {
+			return true
+		}
+	}
+	return false
+}
+
+// otherMemberIDs fails on a member without an ID, because the update replaces
+// the whole list and would drop them.
+func otherMemberIDs(members []projectMember, user *wiz.User) ([]string, error) {
+	ids := make([]string, 0, len(members))
+	for _, m := range members {
+		if isSameMember(m, user) {
+			continue
+		}
+		if m.ID == "" {
+			return nil, status.Errorf(codes.FailedPrecondition, "wiz-connector: project member %q has no user ID", m.Email)
+		}
+		ids = append(ids, m.ID)
+	}
+	return ids, nil
+}
+
+func projectMembers(project *wiz.Project, field wiz.ProjectMemberField) []projectMember {
+	var out []projectMember
+	if field == wiz.ProjectOwnersField {
+		for _, o := range project.ProjectOwners {
+			out = append(out, projectMember{ID: o.ID, Email: o.Email})
+		}
+		return out
+	}
+	for _, c := range project.SecurityChampions {
+		out = append(out, projectMember{ID: c.ID, Email: c.Email})
+	}
+	return out
 }

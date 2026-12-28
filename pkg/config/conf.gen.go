@@ -8,7 +8,6 @@ type WizWin struct {
 	WizClientId string `mapstructure:"wiz-client-id"`
 	WizClientSecret string `mapstructure:"wiz-client-secret"`
 	WizAuthEndpoint string `mapstructure:"wiz-auth-endpoint"`
-	WizRevokeFallbackRoleId string `mapstructure:"wiz-revoke-fallback-role-id"`
 	BaseUrl string `mapstructure:"base-url"`
 }
 

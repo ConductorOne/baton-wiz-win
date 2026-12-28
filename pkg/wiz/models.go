@@ -26,6 +26,28 @@ type User struct {
 	Name                      string       `json:"name"`
 	EffectiveRole             UserRoleRef  `json:"effectiveRole"`
 	EffectiveAssignedProjects []ProjectRef `json:"effectiveAssignedProjects"`
+	RBAC                      []UserRBAC   `json:"rbac"`
+}
+
+// UserRBAC is a role assigned to a user in Wiz. It is empty for a user whose
+// role comes only from the identity provider.
+type UserRBAC struct {
+	Role                 UserRoleRef      `json:"role"`
+	AssignedProjects     []ProjectRef     `json:"assignedProjects"`
+	AssignedTenantGroups []TenantGroupRef `json:"assignedTenantGroups"`
+}
+
+// TenantGroupRef represents a reference to a tenant group.
+type TenantGroupRef struct {
+	ID string `json:"id"`
+}
+
+// UserRBACInput is a role assignment sent to Wiz. Nil AssignedProjects means
+// every project; an empty list means none.
+type UserRBACInput struct {
+	Role                 string   `json:"role"`
+	AssignedProjects     []string `json:"assignedProjects"`
+	AssignedTenantGroups []string `json:"assignedTenantGroups,omitempty"`
 }
 
 // UserConnection represents a paginated list of users.

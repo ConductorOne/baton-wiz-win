@@ -36,8 +36,8 @@ var roleResourceType = &v2.ResourceType{
 	Annotations: annotations.New(
 		&v2.CapabilityPermissions{
 			Permissions: []*v2.CapabilityPermission{
-				{Permission: "read:users"},  // Required for fetching user-to-role memberships
-				{Permission: "write:users"}, // Required to assign roles
+				{Permission: "read:users"},
+				{Permission: "admin:users"},
 			},
 		},
 		&v2.SkipEntitlements{},
@@ -53,9 +53,9 @@ var projectResourceType = &v2.ResourceType{
 		&v2.CapabilityPermissions{
 			Permissions: []*v2.CapabilityPermission{
 				{Permission: "read:projects"},
-				{Permission: "read:users"},     // Required to look up users when provisioning
-				{Permission: "write:users"},    // Required to assign project members
-				{Permission: "write:projects"}, // Required to assign project owners and security champions
+				{Permission: "read:users"},
+				{Permission: "admin:users"},
+				{Permission: "admin:projects"},
 			},
 		},
 		&v2.SkipEntitlements{},
