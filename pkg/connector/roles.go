@@ -87,7 +87,7 @@ func (r *roleBuilder) StaticEntitlements(ctx context.Context, _ resource.SyncOpA
 	if len(roles.Nodes) <= maxExclusionGroupSize {
 		opts = append(opts, ent.WithExclusionGroup(roleExclusionGroup))
 	} else {
-		ctxzap.Extract(ctx).Warn("wiz-connector: too many roles for an exclusion group; roles will not be marked as mutually exclusive",
+		ctxzap.Extract(ctx).Debug("wiz-connector: too many roles for an exclusion group; roles will not be marked as mutually exclusive",
 			zap.Int("role_count", len(roles.Nodes)), zap.Int("limit", maxExclusionGroupSize))
 	}
 
