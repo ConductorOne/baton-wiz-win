@@ -16,6 +16,9 @@
                 "permission": "read:projects"
               },
               {
+                "permission": "read:users"
+              },
+              {
                 "permission": "write:users"
               },
               {
@@ -36,6 +39,9 @@
         "permissions": [
           {
             "permission": "read:projects"
+          },
+          {
+            "permission": "read:users"
           },
           {
             "permission": "write:users"

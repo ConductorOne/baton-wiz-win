@@ -70,11 +70,11 @@ baton resources
 
 | Entitlement | Grant | Revoke |
 | --- | --- | --- |
-| `role:<id>:member` | Sets the user's role. Wiz users hold exactly one role, so this replaces the current one. | A role the user no longer holds is already revoked. A held role is replaced with the role in `--wiz-revoke-fallback-role-id`. Without that option the revoke is refused, because every Wiz user must hold a role. |
+| `role:<id>:member` | Sets the user's role. Wiz users hold exactly one role, so this replaces the current one. | A role the user no longer holds is already revoked. A held role is replaced with the role in `--wiz-revoke-fallback-role-id`. The revoke is refused without that option, or when the revoked role is the fallback role itself. Use a low-privilege fallback: a global role gives the user access to every project. |
 | `project:<id>:member` | Adds the project to the user's assigned projects. Refused for users with a global role, which already covers every project. | Removes the project from the user's assigned projects. |
 | `project:<id>:owner` / `project:<id>:champion` | Adds the user to the project's owners / security champions. | Removes the user from that list. |
 
-Users keep their email as the resource ID. Provisioning addresses them by the stable Wiz user ID recorded during sync; a user synced by an older version is matched by exact email until the next sync. If a user's role or projects come from SSO group mapping, provisioning sets a manual override in Wiz that stays until it's changed in Wiz.
+If a user's role or projects come from SSO group mapping, provisioning sets a manual override in Wiz that stays until it's changed in Wiz.
 
 `baton-wiz-win` does not support account provisioning.
 

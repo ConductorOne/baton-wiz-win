@@ -167,7 +167,9 @@ func TestUserListSetsWizUserExternalID(t *testing.T) {
 	require.Len(t, res, 1)
 	require.Equal(t, "a@example.com", res[0].GetId().GetResource(), "the user resource ID stays the email")
 	require.Equal(t, "u1", res[0].GetExternalId().GetId()) //nolint:staticcheck // Asserting the deprecated field is still set.
-	require.Equal(t, []string{"u1"}, profileStrings(res[0], profileUserIDKey))
+	userID, ok := resource.GetProfileStringValue(resource.GetProfile(res[0]), profileUserIDKey)
+	require.True(t, ok)
+	require.Equal(t, "u1", userID)
 }
 
 func TestListFailsWhenMorePagesHaveNoCursor(t *testing.T) {
@@ -176,9 +178,9 @@ func TestListFailsWhenMorePagesHaveNoCursor(t *testing.T) {
 	f.listProjects = &wiz.ProjectConnection{PageInfo: wiz.PageInfo{HasNextPage: true}}
 
 	_, _, err := newUserBuilder(f, true, true).List(context.Background(), nil, resource.SyncOpAttrs{})
-	require.Error(t, err)
+	require.Equal(t, codes.Internal, status.Code(err))
 	_, _, err = newProjectBuilder(f).List(context.Background(), nil, resource.SyncOpAttrs{})
-	require.Error(t, err)
+	require.Equal(t, codes.Internal, status.Code(err))
 }
 
 func TestListPassesCursor(t *testing.T) {
@@ -291,14 +293,25 @@ func TestProvisioningFailsWhenWizDoesNotApplyTheChange(t *testing.T) {
 		EffectiveRole:             wiz.UserRoleRef{ID: "PROJECT_READER", IsProjectScoped: true},
 		EffectiveAssignedProjects: []wiz.ProjectRef{{ID: "p1"}},
 	}
-	f.projects["p1"] = &wiz.Project{ID: "p1", ProjectOwners: []wiz.ProjectOwner{{ID: "u1"}}}
+	f.projects["p1"] = &wiz.Project{
+		ID:                "p1",
+		ProjectOwners:     []wiz.ProjectOwner{{ID: "u1"}},
+		SecurityChampions: []wiz.SecurityChampion{{ID: "u1"}},
+	}
+	f.projects["p2"] = &wiz.Project{ID: "p2"}
 	principal := testPrincipal(t, "a@example.com", "u1")
 
 	_, err := newRoleBuilder(f, "GLOBAL_READER").Revoke(ctx, revokeGrant(principal, testEntitlement(t, roleResourceType, "PROJECT_READER", memberEntitlement)))
-	require.Error(t, err)
-	for _, slug := range []string{memberEntitlement, ownerEntitlement} {
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	for slug, want := range map[string]codes.Code{
+		memberEntitlement:   codes.FailedPrecondition,
+		ownerEntitlement:    codes.Internal,
+		championEntitlement: codes.Internal,
+	} {
 		_, err = newProjectBuilder(f).Revoke(ctx, revokeGrant(principal, testEntitlement(t, projectResourceType, "p1", slug)))
-		require.Error(t, err, slug)
+		require.Equal(t, want, status.Code(err), "revoke %s", slug)
+		_, _, err = newProjectBuilder(f).Grant(ctx, principal, testEntitlement(t, projectResourceType, "p2", slug))
+		require.Equal(t, want, status.Code(err), "grant %s", slug)
 	}
 }
 
@@ -468,5 +481,11 @@ func TestProjectOwnerGrantRejectsMemberWithoutID(t *testing.T) {
 	_, _, err := newProjectBuilder(f).Grant(context.Background(),
 		testPrincipal(t, "a@example.com", "u1"), testEntitlement(t, projectResourceType, "p1", ownerEntitlement))
 	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+
+	// Revoking a user who is not listed needs no update, so it still succeeds.
+	annos, err := newProjectBuilder(f).Revoke(context.Background(), revokeGrant(
+		testPrincipal(t, "a@example.com", "u1"), testEntitlement(t, projectResourceType, "p1", ownerEntitlement)))
+	require.NoError(t, err)
+	require.True(t, annos.Contains(&v2.GrantAlreadyRevoked{}))
 	require.Empty(t, f.memberUpdates)
 }

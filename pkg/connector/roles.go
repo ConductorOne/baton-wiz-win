@@ -76,7 +76,7 @@ func (r *roleBuilder) List(ctx context.Context, parentResourceID *v2.ResourceId,
 }
 
 // StaticEntitlements returns a static "member" entitlement template for all roles.
-// The SDK will expand this template for each role resource, constructing the ID, display name, and description.
+// The SDK copies this template to each role and builds the entitlement ID.
 // Roles share an exclusion group because a Wiz user holds exactly one, unless
 // the tenant has more roles than a group can hold.
 func (r *roleBuilder) StaticEntitlements(ctx context.Context, _ resource.SyncOpAttrs) ([]*v2.Entitlement, *resource.SyncOpResults, error) {
@@ -129,21 +129,18 @@ func (r *roleBuilder) Grant(ctx context.Context, principal *v2.Resource, entitle
 		return nil, nil, status.Error(codes.InvalidArgument, "wiz-connector: entitlement has no role ID")
 	}
 
-	user, err := resolveWizUser(ctx, r.client, principal)
+	userID, err := resolveWizUserID(ctx, r.client, principal)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	unlock := r.client.LockObject("user:" + user.ID)
+	unlock := r.client.LockObject("user:" + userID)
 	defer unlock()
 
-	// Re-read under the lock so the already-granted check is current.
-	current, err := r.client.GetUser(ctx, user.ID)
+	// Read under the lock so the already-granted check is current.
+	current, err := getWizUser(ctx, r.client, userID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("wiz-connector: failed to get user %q: %w", user.ID, err)
-	}
-	if current == nil {
-		return nil, nil, status.Errorf(codes.NotFound, "wiz-connector: user %q no longer exists", user.ID)
+		return nil, nil, err
 	}
 
 	g := grant.NewGrant(entitlement.GetResource(), memberEntitlement, principal.GetId())
@@ -179,7 +176,7 @@ func (r *roleBuilder) setRole(ctx context.Context, userID, roleID string) error 
 
 // Revoke moves a user who holds the role to the fallback role, since Wiz
 // requires every user to hold one. A role the user no longer holds is already
-// revoked, so a late revoke never undoes a newer grant.
+// revoked, so a late revoke does not undo a newer grant of a different role.
 func (r *roleBuilder) Revoke(ctx context.Context, g *v2.Grant) (annotations.Annotations, error) {
 	if slug := entitlementSlug(g.GetEntitlement()); slug != memberEntitlement {
 		return nil, status.Errorf(codes.InvalidArgument, "wiz-connector: unsupported role entitlement %q", slug)
@@ -189,7 +186,7 @@ func (r *roleBuilder) Revoke(ctx context.Context, g *v2.Grant) (annotations.Anno
 		return nil, status.Error(codes.InvalidArgument, "wiz-connector: grant has no role ID")
 	}
 
-	user, err := resolveWizUser(ctx, r.client, g.GetPrincipal())
+	userID, err := resolveWizUserID(ctx, r.client, g.GetPrincipal())
 	if err != nil {
 		if isUserNotFound(err) {
 			return annotations.New(&v2.GrantAlreadyRevoked{}), nil
@@ -197,14 +194,17 @@ func (r *roleBuilder) Revoke(ctx context.Context, g *v2.Grant) (annotations.Anno
 		return nil, err
 	}
 
-	unlock := r.client.LockObject("user:" + user.ID)
+	unlock := r.client.LockObject("user:" + userID)
 	defer unlock()
 
-	current, err := r.client.GetUser(ctx, user.ID)
+	current, err := getWizUser(ctx, r.client, userID)
 	if err != nil {
-		return nil, fmt.Errorf("wiz-connector: failed to get user %q: %w", user.ID, err)
+		if isUserNotFound(err) {
+			return annotations.New(&v2.GrantAlreadyRevoked{}), nil
+		}
+		return nil, err
 	}
-	if current == nil || current.EffectiveRole.ID != roleID {
+	if current.EffectiveRole.ID != roleID {
 		return annotations.New(&v2.GrantAlreadyRevoked{}), nil
 	}
 

@@ -45,37 +45,41 @@ func isUserNotFound(err error) bool {
 	return errors.As(err, &nf)
 }
 
-// resolveWizUser loads the Wiz user behind a principal. The user resource
-// ID is the email, kept so existing syncs, grants and policies keep their
-// IDs. Provisioning addresses the user by the stable Wiz user ID recorded
-// during sync (external ID, then the user_id profile key). Only principals
-// synced before that ID was recorded fall back to an exact email match.
-func resolveWizUser(ctx context.Context, c wiz.Client, principal *v2.Resource) (*wiz.User, error) {
+// resolveWizUserID returns the Wiz user ID behind a principal. The user
+// resource ID is the email, kept so existing syncs, grants and policies keep
+// their IDs. Only principals synced before the Wiz user ID was recorded fall
+// back to an exact email match.
+func resolveWizUserID(ctx context.Context, c wiz.Client, principal *v2.Resource) (string, error) {
 	if principal.GetId().GetResourceType() != userResourceType.Id {
-		return nil, status.Errorf(codes.InvalidArgument, "wiz-connector: only Wiz users can be provisioned, got principal type %q", principal.GetId().GetResourceType())
+		return "", status.Errorf(codes.InvalidArgument, "wiz-connector: only Wiz users can be provisioned, got principal type %q", principal.GetId().GetResourceType())
 	}
 
 	if userID := principalWizUserID(principal); userID != "" {
-		user, err := c.GetUser(ctx, userID)
-		if err != nil {
-			return nil, fmt.Errorf("wiz-connector: failed to get user %q: %w", userID, err)
-		}
-		if user == nil {
-			return nil, &userNotFoundError{userID: userID}
-		}
-		return user, nil
+		return userID, nil
 	}
 
 	email := principal.GetId().GetResource()
 	if email == "" {
-		return nil, status.Error(codes.InvalidArgument, "wiz-connector: principal has no user ID or email")
+		return "", status.Error(codes.InvalidArgument, "wiz-connector: principal has no user ID or email")
 	}
 	user, err := c.FindUserByEmail(ctx, email)
 	if err != nil {
-		return nil, fmt.Errorf("wiz-connector: failed to find user %q: %w", email, err)
+		return "", fmt.Errorf("wiz-connector: failed to find user %q: %w", email, err)
 	}
 	if user == nil {
-		return nil, &userNotFoundError{userID: email}
+		return "", &userNotFoundError{userID: email}
+	}
+	return user.ID, nil
+}
+
+// getWizUser loads a user, or returns a userNotFoundError when it does not exist.
+func getWizUser(ctx context.Context, c wiz.Client, userID string) (*wiz.User, error) {
+	user, err := c.GetUser(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("wiz-connector: failed to get user %q: %w", userID, err)
+	}
+	if user == nil {
+		return nil, &userNotFoundError{userID: userID}
 	}
 	return user, nil
 }
@@ -86,10 +90,8 @@ func principalWizUserID(principal *v2.Resource) string {
 	if id := principal.GetExternalId().GetId(); id != "" { //nolint:staticcheck // Still set during sync; profile is the fallback.
 		return id
 	}
-	if ids := profileStrings(principal, profileUserIDKey); len(ids) > 0 {
-		return ids[0]
-	}
-	return ""
+	id, _ := resource.GetProfileStringValue(resource.GetProfile(principal), profileUserIDKey)
+	return id
 }
 
 // entitlementSlug returns the entitlement's slug, deriving it from the ID
@@ -113,25 +115,6 @@ func projectIDs(refs []wiz.ProjectRef) []string {
 	return ids
 }
 
-func containsString(list []string, v string) bool {
-	for _, s := range list {
-		if s == v {
-			return true
-		}
-	}
-	return false
-}
-
-func removeString(list []string, v string) []string {
-	out := make([]string, 0, len(list))
-	for _, s := range list {
-		if s != v {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
 // projectMember is a user listed as a project owner or security champion.
 type projectMember struct {
 	ID    string
@@ -151,23 +134,21 @@ func isListedMember(members []projectMember, user *wiz.User) bool {
 	return false
 }
 
-// otherMemberIDs returns the IDs of the list's members other than the user,
-// and whether the user is in the list. The update replaces the whole list, so
-// a member without an ID is an error rather than being sent as "" or dropped.
-func otherMemberIDs(members []projectMember, user *wiz.User) ([]string, bool, error) {
+// otherMemberIDs returns the IDs of the list's members other than the user.
+// The update replaces the whole list, so a member without an ID is an error
+// rather than being sent as "" or dropped.
+func otherMemberIDs(members []projectMember, user *wiz.User) ([]string, error) {
 	ids := make([]string, 0, len(members))
-	found := false
 	for _, m := range members {
 		if isSameMember(m, user) {
-			found = true
 			continue
 		}
 		if m.ID == "" {
-			return nil, false, status.Errorf(codes.FailedPrecondition, "wiz-connector: project member %q has no user ID", m.Email)
+			return nil, status.Errorf(codes.FailedPrecondition, "wiz-connector: project member %q has no user ID", m.Email)
 		}
 		ids = append(ids, m.ID)
 	}
-	return ids, found, nil
+	return ids, nil
 }
 
 func projectMembers(project *wiz.Project, field wiz.ProjectMemberField) []projectMember {
@@ -192,9 +173,6 @@ func profileStrings(r *v2.Resource, key string) []string {
 	v, ok := profile.GetFields()[key]
 	if !ok {
 		return nil
-	}
-	if s := v.GetStringValue(); s != "" {
-		return []string{s}
 	}
 	var out []string
 	for _, item := range v.GetListValue().GetValues() {

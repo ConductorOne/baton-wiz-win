@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	v2 "github.com/conductorone/baton-sdk/pb/c1/connector/v2"
 	"github.com/conductorone/baton-sdk/pkg/annotations"
@@ -154,7 +155,7 @@ func (p *projectBuilder) Grant(ctx context.Context, principal *v2.Resource, enti
 		return nil, nil, status.Error(codes.InvalidArgument, "wiz-connector: entitlement has no project ID")
 	}
 
-	user, err := resolveWizUser(ctx, p.client, principal)
+	userID, err := resolveWizUserID(ctx, p.client, principal)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -162,11 +163,11 @@ func (p *projectBuilder) Grant(ctx context.Context, principal *v2.Resource, enti
 	var exists bool
 	switch slug {
 	case memberEntitlement:
-		exists, err = p.addProjectAssignment(ctx, user, projectID)
+		exists, err = p.addProjectAssignment(ctx, userID, projectID)
 	case ownerEntitlement:
-		exists, err = p.addProjectMember(ctx, user, projectID, wiz.ProjectOwnersField)
+		exists, err = p.addProjectMember(ctx, userID, projectID, wiz.ProjectOwnersField)
 	case championEntitlement:
-		exists, err = p.addProjectMember(ctx, user, projectID, wiz.SecurityChampionsField)
+		exists, err = p.addProjectMember(ctx, userID, projectID, wiz.SecurityChampionsField)
 	default:
 		return nil, nil, status.Errorf(codes.InvalidArgument, "wiz-connector: unsupported project entitlement %q", slug)
 	}
@@ -189,7 +190,7 @@ func (p *projectBuilder) Revoke(ctx context.Context, g *v2.Grant) (annotations.A
 		return nil, status.Error(codes.InvalidArgument, "wiz-connector: grant has no project ID")
 	}
 
-	user, err := resolveWizUser(ctx, p.client, g.GetPrincipal())
+	userID, err := resolveWizUserID(ctx, p.client, g.GetPrincipal())
 	if err != nil {
 		if isUserNotFound(err) {
 			return annotations.New(&v2.GrantAlreadyRevoked{}), nil
@@ -200,11 +201,11 @@ func (p *projectBuilder) Revoke(ctx context.Context, g *v2.Grant) (annotations.A
 	var alreadyAbsent bool
 	switch slug {
 	case memberEntitlement:
-		alreadyAbsent, err = p.removeProjectAssignment(ctx, user, projectID)
+		alreadyAbsent, err = p.removeProjectAssignment(ctx, userID, projectID)
 	case ownerEntitlement:
-		alreadyAbsent, err = p.removeProjectMember(ctx, user, projectID, wiz.ProjectOwnersField)
+		alreadyAbsent, err = p.removeProjectMember(ctx, userID, projectID, wiz.ProjectOwnersField)
 	case championEntitlement:
-		alreadyAbsent, err = p.removeProjectMember(ctx, user, projectID, wiz.SecurityChampionsField)
+		alreadyAbsent, err = p.removeProjectMember(ctx, userID, projectID, wiz.SecurityChampionsField)
 	default:
 		return nil, status.Errorf(codes.InvalidArgument, "wiz-connector: unsupported project entitlement %q", slug)
 	}
@@ -220,21 +221,18 @@ func (p *projectBuilder) Revoke(ctx context.Context, g *v2.Grant) (annotations.A
 // addProjectAssignment adds the project to the user's assigned projects and
 // reports whether it was already assigned. Assigned projects only scope users
 // with a project-scoped role; a global role already covers every project.
-func (p *projectBuilder) addProjectAssignment(ctx context.Context, user *wiz.User, projectID string) (bool, error) {
-	unlock := p.client.LockObject("user:" + user.ID)
+func (p *projectBuilder) addProjectAssignment(ctx context.Context, userID, projectID string) (bool, error) {
+	unlock := p.client.LockObject("user:" + userID)
 	defer unlock()
 
-	// Re-read under the lock so a concurrent change to the same user is not overwritten.
-	current, err := p.client.GetUser(ctx, user.ID)
+	// Read under the lock so a concurrent change to the same user is not overwritten.
+	current, err := getWizUser(ctx, p.client, userID)
 	if err != nil {
-		return false, fmt.Errorf("wiz-connector: failed to get user %q: %w", user.ID, err)
-	}
-	if current == nil {
-		return false, status.Errorf(codes.NotFound, "wiz-connector: user %q no longer exists", user.ID)
+		return false, err
 	}
 
 	assigned := projectIDs(current.EffectiveAssignedProjects)
-	if containsString(assigned, projectID) {
+	if slices.Contains(assigned, projectID) {
 		return true, nil
 	}
 	if !current.EffectiveRole.IsProjectScoped {
@@ -247,7 +245,7 @@ func (p *projectBuilder) addProjectAssignment(ctx context.Context, user *wiz.Use
 	if err != nil {
 		return false, fmt.Errorf("wiz-connector: failed to assign project %q to user %q: %w", projectID, current.ID, err)
 	}
-	if !containsString(projectIDs(updated.EffectiveAssignedProjects), projectID) {
+	if !slices.Contains(projectIDs(updated.EffectiveAssignedProjects), projectID) {
 		return false, status.Errorf(codes.FailedPrecondition,
 			"wiz-connector: Wiz accepted the update but user %q still does not have project %q; check whether SSO manages this user's projects", current.ID, projectID)
 	}
@@ -256,28 +254,28 @@ func (p *projectBuilder) addProjectAssignment(ctx context.Context, user *wiz.Use
 
 // removeProjectAssignment removes the project from the user's assigned
 // projects and reports whether it was already absent.
-func (p *projectBuilder) removeProjectAssignment(ctx context.Context, user *wiz.User, projectID string) (bool, error) {
-	unlock := p.client.LockObject("user:" + user.ID)
+func (p *projectBuilder) removeProjectAssignment(ctx context.Context, userID, projectID string) (bool, error) {
+	unlock := p.client.LockObject("user:" + userID)
 	defer unlock()
 
-	current, err := p.client.GetUser(ctx, user.ID)
+	current, err := getWizUser(ctx, p.client, userID)
 	if err != nil {
-		return false, fmt.Errorf("wiz-connector: failed to get user %q: %w", user.ID, err)
-	}
-	if current == nil {
-		return true, nil
+		if isUserNotFound(err) {
+			return true, nil
+		}
+		return false, err
 	}
 
 	assigned := projectIDs(current.EffectiveAssignedProjects)
-	if !containsString(assigned, projectID) {
+	if !slices.Contains(assigned, projectID) {
 		return true, nil
 	}
 
-	updated, err := p.client.UpdateUserProjects(ctx, current.ID, removeString(assigned, projectID))
+	updated, err := p.client.UpdateUserProjects(ctx, current.ID, slices.DeleteFunc(assigned, func(id string) bool { return id == projectID }))
 	if err != nil {
 		return false, fmt.Errorf("wiz-connector: failed to remove project %q from user %q: %w", projectID, current.ID, err)
 	}
-	if containsString(projectIDs(updated.EffectiveAssignedProjects), projectID) {
+	if slices.Contains(projectIDs(updated.EffectiveAssignedProjects), projectID) {
 		return false, status.Errorf(codes.FailedPrecondition,
 			"wiz-connector: Wiz accepted the update but user %q still has project %q; check whether SSO manages this user's projects", current.ID, projectID)
 	}
@@ -286,7 +284,12 @@ func (p *projectBuilder) removeProjectAssignment(ctx context.Context, user *wiz.
 
 // addProjectMember adds the user to the project's owners or security
 // champions and reports whether the user was already listed.
-func (p *projectBuilder) addProjectMember(ctx context.Context, user *wiz.User, projectID string, field wiz.ProjectMemberField) (bool, error) {
+func (p *projectBuilder) addProjectMember(ctx context.Context, userID, projectID string, field wiz.ProjectMemberField) (bool, error) {
+	user, err := getWizUser(ctx, p.client, userID)
+	if err != nil {
+		return false, err
+	}
+
 	unlock := p.client.LockObject("project:" + projectID)
 	defer unlock()
 
@@ -298,12 +301,13 @@ func (p *projectBuilder) addProjectMember(ctx context.Context, user *wiz.User, p
 		return false, status.Errorf(codes.NotFound, "wiz-connector: project %q not found", projectID)
 	}
 
-	others, found, err := otherMemberIDs(projectMembers(project, field), user)
+	members := projectMembers(project, field)
+	if isListedMember(members, user) {
+		return true, nil
+	}
+	others, err := otherMemberIDs(members, user)
 	if err != nil {
 		return false, err
-	}
-	if found {
-		return true, nil
 	}
 
 	updated, err := p.client.UpdateProjectMembers(ctx, projectID, field, append(others, user.ID))
@@ -318,7 +322,15 @@ func (p *projectBuilder) addProjectMember(ctx context.Context, user *wiz.User, p
 
 // removeProjectMember removes the user from the project's owners or security
 // champions and reports whether the user was already absent.
-func (p *projectBuilder) removeProjectMember(ctx context.Context, user *wiz.User, projectID string, field wiz.ProjectMemberField) (bool, error) {
+func (p *projectBuilder) removeProjectMember(ctx context.Context, userID, projectID string, field wiz.ProjectMemberField) (bool, error) {
+	user, err := getWizUser(ctx, p.client, userID)
+	if err != nil {
+		if isUserNotFound(err) {
+			return true, nil
+		}
+		return false, err
+	}
+
 	unlock := p.client.LockObject("project:" + projectID)
 	defer unlock()
 
@@ -330,12 +342,13 @@ func (p *projectBuilder) removeProjectMember(ctx context.Context, user *wiz.User
 		return true, nil
 	}
 
-	others, found, err := otherMemberIDs(projectMembers(project, field), user)
+	members := projectMembers(project, field)
+	if !isListedMember(members, user) {
+		return true, nil
+	}
+	others, err := otherMemberIDs(members, user)
 	if err != nil {
 		return false, err
-	}
-	if !found {
-		return true, nil
 	}
 
 	updated, err := p.client.UpdateProjectMembers(ctx, projectID, field, others)

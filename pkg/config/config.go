@@ -36,8 +36,8 @@ var (
 	wizRevokeFallbackRole = field.StringField(
 		"wiz-revoke-fallback-role-id",
 		field.WithDisplayName("Revoke fallback role ID"),
-		field.WithDescription("ID of the Wiz role to assign when a user's role is revoked. Wiz users must always hold a role, so revoking a held role fails when this is not set"),
-		field.WithPlaceholder("GLOBAL_READER"),
+		field.WithDescription("Wiz role assigned when a user's role is revoked. If not set, revoking a held role fails. Use a low-privilege role: a global role gives access to every project"),
+		field.WithPlaceholder("Wiz role ID"),
 	)
 	BaseURLField = field.StringField(
 		"base-url",

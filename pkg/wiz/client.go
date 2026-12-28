@@ -19,8 +19,8 @@ type Client interface {
 	ListProjects(ctx context.Context, cursor *string) (*ProjectConnection, error)
 	ListUserRoles(ctx context.Context, cursor *string) (*UserRoleConnection, error)
 
-	// Provisioning. These use classified GraphQL errors (see GraphQLError);
-	// the sync methods above are unchanged.
+	// Provisioning methods return classified GraphQL errors (see GraphQLError).
+	// The sync methods above return them as codes.Unknown.
 	GetUser(ctx context.Context, userID string) (*User, error)
 	FindUserByEmail(ctx context.Context, email string) (*User, error)
 	UpdateUserRole(ctx context.Context, userID, roleID string) (*User, error)
@@ -68,7 +68,7 @@ func NewClient(ctx context.Context, apiURL, clientID, clientSecret, authEndpoint
 
 // graphQLRequest makes a GraphQL request to the Wiz API using baton-sdk's HTTP wrapper.
 // The wrapper handles retries, rate limiting, and error wrapping automatically.
-// GraphQL errors are reported as codes.Unknown; sync paths rely on this.
+// GraphQL errors are reported as codes.Unknown.
 func (c *client) graphQLRequest(ctx context.Context, query string, variables map[string]interface{}, result interface{}) error {
 	gqlErrs, err := c.doGraphQL(ctx, query, variables, result)
 	if err != nil {

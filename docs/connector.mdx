@@ -1,8 +1,8 @@
 ---
 title: "Set up a Wiz connector"
 og:title: "Set up a Wiz connector"
-description: "C1 provides identity governance for Wiz. Integrate your Wiz instance with C1 to run user access reviews (UARs) and gain visibility into cloud security access."
-og:description: "C1 provides identity governance for Wiz. Integrate your Wiz instance with C1 to run user access reviews (UARs) and gain visibility into cloud security access."
+description: "C1 provides identity governance and just-in-time provisioning for Wiz. Integrate your Wiz instance with C1 to run user access reviews (UARs), enable just-in-time access requests, and automatically provision and deprovision access."
+og:description: "C1 provides identity governance and just-in-time provisioning for Wiz. Integrate your Wiz instance with C1 to run user access reviews (UARs), enable just-in-time access requests, and automatically provision and deprovision access."
 sidebarTitle: "Wiz"
 ---
 
@@ -33,10 +33,10 @@ There is also a [Wiz Insights connector](https://www.conductorone.com/docs/baton
 
 ### Provisioning behavior
 
-- **Roles**: Wiz users hold exactly one role. Granting a role replaces the user's current role. Revoking a role moves the user to the role set in `wiz-revoke-fallback-role-id`. If it isn't set, revoking a role the user holds fails.
-- **Project membership**: Granting or revoking project membership changes the user's assigned projects. This applies only to users with a project-scoped role; users with a global role already have access to every project. A user given a project-scoped role has no project access until projects are granted.
+- **Roles**: Wiz users hold exactly one role. Granting a role replaces the user's current role. Revoking a role moves the user to the role set in `wiz-revoke-fallback-role-id`. Revoking fails if no fallback role is set, or if the role being revoked is the fallback role. Use a low-privilege fallback role: a global role gives the user access to every project.
+- **Project membership**: Granting or revoking project membership changes the user's assigned projects. Granting a project to a user with a global role fails, because that role already covers every project. Grant a project-scoped role first. A user given a project-scoped role has no project access until projects are granted.
 - **Project owners and security champions**: Granting or revoking adds or removes the user from the project's owners or security champions.
-- **SSO-managed users**: If a user's role or projects come from SSO group mapping, provisioning sets a manual override in Wiz that stays in place until it's changed in Wiz. Changing project membership sends the user's full project list, so projects that came from SSO become part of the override.
+- **SSO-managed users**: If a user's role or projects come from SSO group mapping, provisioning sets a manual override in Wiz that stays in place until it's changed in Wiz. After a project membership change, the user's SSO-assigned projects are part of that override.
 
 ## Gather Wiz credentials
 
@@ -213,6 +213,11 @@ For more information, see [Wiz documentation on service accounts](https://docs.w
       BATON_WIZ_CLIENT_ID: <Your Wiz OAuth2 client ID>
       BATON_WIZ_CLIENT_SECRET: <Your Wiz OAuth2 client secret>
       BATON_WIZ_AUTH_ENDPOINT: <Your Wiz OAuth2 token endpoint>
+
+      # Optional: include if you want C1 to provision access using this connector
+      BATON_PROVISIONING: "true"
+      # Optional: role assigned when a user's role is revoked
+      BATON_WIZ_REVOKE_FALLBACK_ROLE_ID: <Wiz role ID>
     ```
 
     Run `--help` to see all available configuration flags and environment variables.

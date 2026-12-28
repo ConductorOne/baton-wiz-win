@@ -53,6 +53,7 @@ var projectResourceType = &v2.ResourceType{
 		&v2.CapabilityPermissions{
 			Permissions: []*v2.CapabilityPermission{
 				{Permission: "read:projects"},
+				{Permission: "read:users"},     // Required to look up users when provisioning
 				{Permission: "write:users"},    // Required to assign project members
 				{Permission: "write:projects"}, // Required to assign project owners and security champions
 			},
