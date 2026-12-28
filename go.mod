@@ -1,9 +1,9 @@
 module github.com/conductorone/baton-wiz-win
 
-go 1.27.4
+go 1.27.5
 
 require (
-	github.com/conductorone/baton-sdk v0.46.0
+	github.com/conductorone/baton-sdk v0.51.1
 	github.com/ennyjfrick/ruleguard-logfatal v0.0.2
 	github.com/quasilyte/go-ruleguard/dsl v0.3.23
 	github.com/stretchr/testify v1.12.1
@@ -48,9 +48,9 @@ require (
 	github.com/cockroachdb/redact v1.1.8 // indirect
 	github.com/cockroachdb/swiss v0.0.0-20260820225851-333444432258 // indirect
 	github.com/cockroachdb/tokenbucket v0.0.0-20250429170803-42689b6311bb // indirect
-	github.com/conductorone/dpop v0.4.0 // indirect
-	github.com/conductorone/dpop/integrations/dpop_grpc v0.4.0 // indirect
-	github.com/conductorone/dpop/integrations/dpop_oauth2 v0.4.0 // indirect
+	github.com/conductorone/dpop v0.4.1 // indirect
+	github.com/conductorone/dpop/integrations/dpop_grpc v0.4.1 // indirect
+	github.com/conductorone/dpop/integrations/dpop_oauth2 v0.4.1 // indirect
 	github.com/deckarep/golang-set/v2 v2.9.0 // indirect
 	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/envoyproxy/protoc-gen-validate v1.3.3 // indirect
@@ -119,9 +119,9 @@ require (
 	go.uber.org/ratelimit v0.3.1 // indirect
 	go.uber.org/zap v1.28.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
-	golang.org/x/crypto v0.58.0 // indirect
+	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/exp v0.0.0-20261109185158-a52e3aef5920 // indirect
-	golang.org/x/net v0.62.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/term v0.48.0 // indirect
