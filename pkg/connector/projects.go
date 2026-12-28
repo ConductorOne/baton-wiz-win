@@ -53,15 +53,15 @@ func (p *projectBuilder) List(ctx context.Context, parentResourceID *v2.Resource
 
 	for _, project := range resp.Nodes {
 		owners := make([]any, 0, len(project.ProjectOwners))
-		for _, o := range project.ProjectOwners {
-			if o.Email != "" {
-				owners = append(owners, o.Email)
+		for _, owner := range project.ProjectOwners {
+			if owner.Email != "" {
+				owners = append(owners, owner.Email)
 			}
 		}
 		champions := make([]any, 0, len(project.SecurityChampions))
-		for _, c := range project.SecurityChampions {
-			if c.Email != "" {
-				champions = append(champions, c.Email)
+		for _, champion := range project.SecurityChampions {
+			if champion.Email != "" {
+				champions = append(champions, champion.Email)
 			}
 		}
 		profile := map[string]any{
@@ -134,19 +134,19 @@ func (p *projectBuilder) Entitlements(ctx context.Context, res *v2.Resource, _ r
 // Grants returns owner and security champion grants from the profile written during List.
 func (p *projectBuilder) Grants(ctx context.Context, res *v2.Resource, attr resource.SyncOpAttrs) ([]*v2.Grant, *resource.SyncOpResults, error) {
 	var grants []*v2.Grant
-	for _, entry := range []struct {
+	for _, membership := range []struct {
 		key  string
 		slug string
 	}{
 		{profileOwnerEmailsKey, ownerEntitlement},
 		{profileChampionEmailsKey, championEntitlement},
 	} {
-		for _, email := range profileStrings(res, entry.key) {
+		for _, email := range profileStrings(res, membership.key) {
 			userResource, err := resource.NewResourceID(userResourceType, email)
 			if err != nil {
-				return nil, nil, fmt.Errorf("wiz-connector: failed to create user resource ID for %s: %w", entry.slug, err)
+				return nil, nil, fmt.Errorf("wiz-connector: failed to create user resource ID for %s: %w", membership.slug, err)
 			}
-			grants = append(grants, grant.NewGrant(res, entry.slug, userResource))
+			grants = append(grants, grant.NewGrant(res, membership.slug, userResource))
 		}
 	}
 	return grants, nil, nil
@@ -395,8 +395,8 @@ func isSameMember(m wiz.ProjectMember, user *wiz.User) bool {
 }
 
 func isListedMember(members []wiz.ProjectMember, user *wiz.User) bool {
-	for _, m := range members {
-		if isSameMember(m, user) {
+	for _, member := range members {
+		if isSameMember(member, user) {
 			return true
 		}
 	}
@@ -407,14 +407,14 @@ func isListedMember(members []wiz.ProjectMember, user *wiz.User) bool {
 // the whole list and would drop them.
 func otherMemberIDs(members []wiz.ProjectMember, user *wiz.User) ([]string, error) {
 	ids := make([]string, 0, len(members))
-	for _, m := range members {
-		if isSameMember(m, user) {
+	for _, member := range members {
+		if isSameMember(member, user) {
 			continue
 		}
-		if m.ID == "" {
-			return nil, status.Errorf(codes.FailedPrecondition, "wiz-connector: project member %q has no user ID", m.Email)
+		if member.ID == "" {
+			return nil, status.Errorf(codes.FailedPrecondition, "wiz-connector: project member %q has no user ID", member.Email)
 		}
-		ids = append(ids, m.ID)
+		ids = append(ids, member.ID)
 	}
 	return ids, nil
 }

@@ -47,8 +47,8 @@ func isRootNotFound(err error, rootField string) bool {
 	if !errors.As(err, &gqlErr) || len(gqlErr.Errors) == 0 {
 		return false
 	}
-	for _, e := range gqlErr.Errors {
-		if !strings.EqualFold(e.Extensions.Code, "NOT_FOUND") || len(e.Path) != 1 || e.Path[0] != rootField {
+	for _, responseErr := range gqlErr.Errors {
+		if !strings.EqualFold(responseErr.Extensions.Code, "NOT_FOUND") || len(responseErr.Path) != 1 || responseErr.Path[0] != rootField {
 			return false
 		}
 	}

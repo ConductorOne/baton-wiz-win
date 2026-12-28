@@ -106,8 +106,8 @@ func profileStrings(r *v2.Resource, key string) []string {
 		return nil
 	}
 	var out []string
-	for _, item := range v.GetListValue().GetValues() {
-		if s := item.GetStringValue(); s != "" {
+	for _, value := range v.GetListValue().GetValues() {
+		if s := value.GetStringValue(); s != "" {
 			out = append(out, s)
 		}
 	}
@@ -132,20 +132,20 @@ func roleAssignment(user *wiz.User) (wiz.UserRBACInput, error) {
 
 func rbacInput(r wiz.UserRBAC) wiz.UserRBACInput {
 	in := wiz.UserRBACInput{Role: r.Role.ID, AssignedProjects: projectIDs(r.AssignedProjects)}
-	for _, g := range r.AssignedTenantGroups {
-		in.AssignedTenantGroups = append(in.AssignedTenantGroups, g.ID)
+	for _, group := range r.AssignedTenantGroups {
+		in.AssignedTenantGroups = append(in.AssignedTenantGroups, group.ID)
 	}
 	return in
 }
 
 // projectIDs keeps nil, which means every project, apart from an empty list.
-func projectIDs(refs []wiz.ProjectRef) []string {
-	if refs == nil {
+func projectIDs(projects []wiz.ProjectRef) []string {
+	if projects == nil {
 		return nil
 	}
-	ids := make([]string, 0, len(refs))
-	for _, r := range refs {
-		ids = append(ids, r.ID)
+	ids := make([]string, 0, len(projects))
+	for _, project := range projects {
+		ids = append(ids, project.ID)
 	}
 	return ids
 }
