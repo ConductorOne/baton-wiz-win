@@ -71,8 +71,10 @@ While developing the connector, please fill out this form. This information is n
 
 ## Known Limitations
 
-The connector has the following known limitation:
+The connector has the following known limitations:
 
 1. **User ID Inconsistency**: Wiz returns different user IDs for the same user across different endpoints:
    - The connector uses email addresses as the canonical user identifier to work around this
    - Users without email addresses are skipped during sync
+
+2. **Project folders**: a user with access to a project folder also has access to the projects inside it. The connector syncs only the direct assignment, so revoking a project inside the folder does not remove the access that comes from the folder

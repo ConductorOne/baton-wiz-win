@@ -78,6 +78,8 @@ For SSO users, a grant is a manual override of the role from the identity provid
 
 For users with more than one role assignment, the connector refuses role grants and project membership changes. A role revoke removes only that role. The connector also refuses to change the project membership of a user whose project-scoped role covers every project.
 
+Access to a project folder also covers the projects inside it. Sync shows only the access to the folder, and a revoke of a project inside it does not remove the access that comes from the folder.
+
 `baton-wiz-win` does not support account provisioning.
 
 # Contributing, Support and Issues
