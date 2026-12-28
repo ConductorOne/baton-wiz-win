@@ -16,9 +16,9 @@ import (
 func buildTestUserResource(t *testing.T) *v2.Resource {
 	t.Helper()
 
-	profile := map[string]interface{}{
+	profile := map[string]any{
 		"role_id":     "role-123",
-		"project_ids": []interface{}{"project-abc", "project-def"},
+		"project_ids": []any{"project-abc", "project-def"},
 	}
 
 	userRes, err := resource.NewUserResource(

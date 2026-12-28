@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -66,27 +65,4 @@ func NextPageToken(pi PageInfo) (string, error) {
 		return "", status.Error(codes.Internal, "wiz reported more results but returned no cursor")
 	}
 	return pi.EndCursor, nil
-}
-
-// keyedLocker keeps concurrent updates to the same object from overwriting
-// each other, since every mutation replaces a whole list.
-type keyedLocker struct {
-	mu    sync.Mutex
-	locks map[string]*sync.Mutex
-}
-
-func (k *keyedLocker) lock(key string) func() {
-	k.mu.Lock()
-	if k.locks == nil {
-		k.locks = make(map[string]*sync.Mutex)
-	}
-	l, ok := k.locks[key]
-	if !ok {
-		l = &sync.Mutex{}
-		k.locks[key] = l
-	}
-	k.mu.Unlock()
-
-	l.Lock()
-	return l.Unlock
 }

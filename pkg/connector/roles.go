@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	v2 "github.com/conductorone/baton-sdk/pb/c1/connector/v2"
 	"github.com/conductorone/baton-sdk/pkg/annotations"
@@ -24,7 +25,8 @@ const (
 )
 
 type roleBuilder struct {
-	client wiz.Client
+	client   wiz.Client
+	updateMu *sync.Mutex
 }
 
 func (r *roleBuilder) ResourceType(ctx context.Context) *v2.ResourceType {
@@ -120,8 +122,8 @@ func (r *roleBuilder) Grant(ctx context.Context, principal *v2.Resource, entitle
 		return nil, nil, err
 	}
 
-	unlock := r.client.LockObject("user:" + userID)
-	defer unlock()
+	r.updateMu.Lock()
+	defer r.updateMu.Unlock()
 
 	current, err := getWizUser(ctx, r.client, userID)
 	if err != nil {
@@ -185,8 +187,8 @@ func (r *roleBuilder) Revoke(ctx context.Context, g *v2.Grant) (annotations.Anno
 		return nil, err
 	}
 
-	unlock := r.client.LockObject("user:" + userID)
-	defer unlock()
+	r.updateMu.Lock()
+	defer r.updateMu.Unlock()
 
 	current, err := getWizUser(ctx, r.client, userID)
 	if err != nil {
@@ -221,6 +223,6 @@ func (r *roleBuilder) Revoke(ctx context.Context, g *v2.Grant) (annotations.Anno
 	return nil, nil
 }
 
-func newRoleBuilder(client wiz.Client) *roleBuilder {
-	return &roleBuilder{client: client}
+func newRoleBuilder(client wiz.Client, updateMu *sync.Mutex) *roleBuilder {
+	return &roleBuilder{client: client, updateMu: updateMu}
 }

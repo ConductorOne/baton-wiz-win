@@ -101,13 +101,13 @@ type ProjectConnection struct {
 
 // GraphQL response wrapper types.
 type graphQLResponse struct {
-	Data   interface{}    `json:"data"`
+	Data   any            `json:"data"`
 	Errors []graphQLError `json:"errors,omitempty"`
 }
 
 type graphQLError struct {
-	Message    string        `json:"message"`
-	Path       []interface{} `json:"path,omitempty"`
+	Message    string `json:"message"`
+	Path       []any  `json:"path,omitempty"`
 	Extensions struct {
 		Code string `json:"code,omitempty"`
 	} `json:"extensions,omitempty"`

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	v2 "github.com/conductorone/baton-sdk/pb/c1/connector/v2"
 	"github.com/conductorone/baton-sdk/pkg/annotations"
@@ -26,7 +27,8 @@ const (
 
 // projectBuilder syncs Wiz projects. Member grants come from userBuilder.
 type projectBuilder struct {
-	client wiz.Client
+	client   wiz.Client
+	updateMu *sync.Mutex
 }
 
 func (p *projectBuilder) ResourceType(ctx context.Context) *v2.ResourceType {
@@ -50,19 +52,19 @@ func (p *projectBuilder) List(ctx context.Context, parentResourceID *v2.Resource
 	}
 
 	for _, project := range resp.Nodes {
-		owners := make([]interface{}, 0, len(project.ProjectOwners))
+		owners := make([]any, 0, len(project.ProjectOwners))
 		for _, o := range project.ProjectOwners {
 			if o.Email != "" {
 				owners = append(owners, o.Email)
 			}
 		}
-		champions := make([]interface{}, 0, len(project.SecurityChampions))
+		champions := make([]any, 0, len(project.SecurityChampions))
 		for _, c := range project.SecurityChampions {
 			if c.Email != "" {
 				champions = append(champions, c.Email)
 			}
 		}
-		profile := map[string]interface{}{
+		profile := map[string]any{
 			profileOwnerEmailsKey:    owners,
 			profileChampionEmailsKey: champions,
 		}
@@ -223,8 +225,8 @@ func (p *projectBuilder) Revoke(ctx context.Context, g *v2.Grant) (annotations.A
 
 // addProjectAssignment reports whether the project was already assigned.
 func (p *projectBuilder) addProjectAssignment(ctx context.Context, userID, projectID string) (bool, error) {
-	unlock := p.client.LockObject("user:" + userID)
-	defer unlock()
+	p.updateMu.Lock()
+	defer p.updateMu.Unlock()
 
 	current, err := getWizUser(ctx, p.client, userID)
 	if err != nil {
@@ -260,8 +262,8 @@ func (p *projectBuilder) addProjectAssignment(ctx context.Context, userID, proje
 
 // removeProjectAssignment reports whether the project was already absent.
 func (p *projectBuilder) removeProjectAssignment(ctx context.Context, userID, projectID string) (bool, error) {
-	unlock := p.client.LockObject("user:" + userID)
-	defer unlock()
+	p.updateMu.Lock()
+	defer p.updateMu.Unlock()
 
 	current, err := getWizUser(ctx, p.client, userID)
 	if err != nil {
@@ -274,6 +276,10 @@ func (p *projectBuilder) removeProjectAssignment(ctx context.Context, userID, pr
 	assigned := projectIDs(current.EffectiveAssignedProjects)
 	if !slices.Contains(assigned, projectID) {
 		return true, nil
+	}
+	if len(current.RBAC) == 0 {
+		return false, status.Errorf(codes.FailedPrecondition,
+			"wiz-connector: project %q of user %q comes from the identity provider; remove it there", projectID, current.ID)
 	}
 
 	assignment, err := roleAssignment(current)
@@ -299,8 +305,8 @@ func (p *projectBuilder) addProjectMember(ctx context.Context, userID, projectID
 		return false, err
 	}
 
-	unlock := p.client.LockObject("project:" + projectID)
-	defer unlock()
+	p.updateMu.Lock()
+	defer p.updateMu.Unlock()
 
 	project, err := p.client.GetProject(ctx, projectID)
 	if err != nil {
@@ -339,8 +345,8 @@ func (p *projectBuilder) removeProjectMember(ctx context.Context, userID, projec
 		return false, err
 	}
 
-	unlock := p.client.LockObject("project:" + projectID)
-	defer unlock()
+	p.updateMu.Lock()
+	defer p.updateMu.Unlock()
 
 	project, err := p.client.GetProject(ctx, projectID)
 	if err != nil {
@@ -369,8 +375,8 @@ func (p *projectBuilder) removeProjectMember(ctx context.Context, userID, projec
 	return false, nil
 }
 
-func newProjectBuilder(client wiz.Client) *projectBuilder {
-	return &projectBuilder{client: client}
+func newProjectBuilder(client wiz.Client, updateMu *sync.Mutex) *projectBuilder {
+	return &projectBuilder{client: client, updateMu: updateMu}
 }
 
 func projectIDs(refs []wiz.ProjectRef) []string {
