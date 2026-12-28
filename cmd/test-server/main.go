@@ -249,16 +249,16 @@ func selectFields(value any, f field) (any, error) {
 			return nil, fmt.Errorf("field %q needs a selection", f.name)
 		}
 		out := make(object, len(f.fields))
-		for _, nestedField := range f.fields {
-			child, ok := v[nestedField.name]
+		for _, nested := range f.fields {
+			child, ok := v[nested.name]
 			if !ok {
-				return nil, fmt.Errorf("unknown field %q in %q", nestedField.name, f.name)
+				return nil, fmt.Errorf("unknown field %q in %q", nested.name, f.name)
 			}
-			selected, err := selectFields(child, nestedField)
+			selected, err := selectFields(child, nested)
 			if err != nil {
 				return nil, err
 			}
-			out[nestedField.name] = selected
+			out[nested.name] = selected
 		}
 		return out, nil
 	case []object:
@@ -357,9 +357,9 @@ func (s *state) listUsers(args map[string]any) (object, error) {
 	filter, _ := args["filterBy"].(map[string]any)
 	search, _ := filter["search"].(string)
 	var nodes []object
-	for _, user := range s.users {
-		if strings.Contains(strings.ToLower(user.email), strings.ToLower(search)) {
-			nodes = append(nodes, s.userObject(user))
+	for _, u := range s.users {
+		if strings.Contains(strings.ToLower(u.email), strings.ToLower(search)) {
+			nodes = append(nodes, s.userObject(u))
 		}
 	}
 	return page(nodes, args)
@@ -370,8 +370,8 @@ func (s *state) listProjects(args map[string]any) (object, error) {
 	defer s.mu.Unlock()
 
 	nodes := make([]object, 0, len(s.projects))
-	for _, project := range s.projects {
-		nodes = append(nodes, s.projectObject(project))
+	for _, p := range s.projects {
+		nodes = append(nodes, s.projectObject(p))
 	}
 	return page(nodes, args)
 }
@@ -381,8 +381,8 @@ func (s *state) listRoles() []object {
 	defer s.mu.Unlock()
 
 	out := make([]object, 0, len(s.roles))
-	for _, role := range s.roles {
-		out = append(out, s.roleObject(role.id))
+	for _, r := range s.roles {
+		out = append(out, s.roleObject(r.id))
 	}
 	return out
 }
@@ -434,12 +434,12 @@ func (s *state) updateUser(args map[string]any) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, assignment := range input.Patch.RBAC {
-		if !slices.ContainsFunc(s.roles, func(known role) bool { return known.id == assignment.Role }) {
-			return nil, newError(codeBadUserInput, fmt.Sprintf("unknown role %q", assignment.Role))
+	for _, a := range input.Patch.RBAC {
+		if !slices.ContainsFunc(s.roles, func(r role) bool { return r.id == a.Role }) {
+			return nil, newError(codeBadUserInput, fmt.Sprintf("unknown role %q", a.Role))
 		}
-		for _, projectID := range assignment.Projects {
-			if _, err := s.findProject(projectID); err != nil {
+		for _, id := range a.Projects {
+			if _, err := s.findProject(id); err != nil {
 				return nil, err
 			}
 		}
@@ -466,12 +466,12 @@ func (s *state) updateProject(args map[string]any) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, memberIDs := range []*[]string{input.Patch.Owners, input.Patch.Champions} {
-		if memberIDs == nil {
+	for _, list := range []*[]string{input.Patch.Owners, input.Patch.Champions} {
+		if list == nil {
 			continue
 		}
-		for _, memberID := range *memberIDs {
-			if _, err := s.findUser(memberID); err != nil {
+		for _, id := range *list {
+			if _, err := s.findUser(id); err != nil {
 				return nil, err
 			}
 		}
@@ -486,18 +486,18 @@ func (s *state) updateProject(args map[string]any) (object, error) {
 }
 
 func (s *state) findUser(id any) (*user, error) {
-	for _, user := range s.users {
-		if user.id == id {
-			return user, nil
+	for _, u := range s.users {
+		if u.id == id {
+			return u, nil
 		}
 	}
 	return nil, newError(codeNotFound, "Resource not found")
 }
 
 func (s *state) findProject(id any) (*project, error) {
-	for _, project := range s.projects {
-		if project.id == id {
-			return project, nil
+	for _, p := range s.projects {
+		if p.id == id {
+			return p, nil
 		}
 	}
 	return nil, newError(codeNotFound, "Resource not found")
@@ -517,11 +517,11 @@ func (s *state) userObject(u *user) object {
 	}
 
 	var rbac []object
-	for _, assignment := range u.rbac {
+	for _, a := range u.rbac {
 		rbac = append(rbac, object{
-			"role":                 s.roleObject(assignment.Role),
-			"assignedProjects":     s.projectRefs(assignment.Projects),
-			"assignedTenantGroups": idRefs(assignment.TenantGroups),
+			"role":                 s.roleObject(a.Role),
+			"assignedProjects":     s.projectRefs(a.Projects),
+			"assignedTenantGroups": idRefs(a.TenantGroups),
 		})
 	}
 	return object{
@@ -547,10 +547,10 @@ func (s *state) projectObject(p *project) object {
 // roleObject returns name "N/A" for an unknown role, as Wiz does.
 func (s *state) roleObject(id string) object {
 	out := object{"id": id, "name": "N/A", "description": "", "scopes": []string{}, "builtin": true, "isProjectScoped": false}
-	for _, role := range s.roles {
-		if role.id == id {
-			out["name"] = role.id
-			out["isProjectScoped"] = role.projectScoped
+	for _, r := range s.roles {
+		if r.id == id {
+			out["name"] = r.id
+			out["isProjectScoped"] = r.projectScoped
 		}
 	}
 	return out
@@ -561,8 +561,8 @@ func (s *state) projectRefs(ids []string) []object {
 		return nil
 	}
 	refs := make([]object, 0, len(ids))
-	for _, projectID := range ids {
-		if p, err := s.findProject(projectID); err == nil {
+	for _, id := range ids {
+		if p, err := s.findProject(id); err == nil {
 			refs = append(refs, object{"id": p.id, "name": p.name})
 		}
 	}
@@ -571,8 +571,8 @@ func (s *state) projectRefs(ids []string) []object {
 
 func (s *state) userRefs(ids []string) []object {
 	refs := make([]object, 0, len(ids))
-	for _, userID := range ids {
-		if u, err := s.findUser(userID); err == nil {
+	for _, id := range ids {
+		if u, err := s.findUser(id); err == nil {
 			refs = append(refs, object{"id": u.id, "email": u.email})
 		}
 	}
