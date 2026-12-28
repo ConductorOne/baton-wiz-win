@@ -30,4 +30,4 @@ export BATON_WIZ_CLIENT_ID=test-client BATON_WIZ_CLIENT_SECRET=test-secret
 ./baton-wiz-win
 ```
 
-`check.sh` runs the cases that the shared `sync-test` action does not cover. Restart the server to reset its data; the seed is in `state.go`.
+`check.sh` runs the cases that the shared `sync-test` action does not cover. Restart the server to reset its data; the seed is in `newState` in `main.go`.
