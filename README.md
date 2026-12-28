@@ -70,13 +70,13 @@ baton resources
 
 | Entitlement | Grant | Revoke |
 | --- | --- | --- |
-| `role:<id>:member` | Sets the user's role. Replaces the role assigned before. | Removes the role assigned in Wiz. The user goes back to the role from the identity provider, or to no role. Fails if the role comes only from the identity provider. |
-| `project:<id>:member` | Adds the project to the user's assigned projects. Refused for users with a global role, which already covers every project. | Removes the project from the user's assigned projects. |
+| `role:<id>:member` | Sets the user's role. Replaces the role assigned before. | Removes the role assigned in Wiz. The user goes back to the role from the identity provider, or to no role. Fails if the user still has the role from the identity provider. |
+| `project:<id>:member` | Adds the project to the user's assigned projects. Refused for users with a global role, which already covers every project. | Removes the project from the user's assigned projects. Fails if the project comes only from the identity provider. |
 | `project:<id>:owner` / `project:<id>:champion` | Adds the user to the project's owners / security champions. | Removes the user from that list. |
 
 For SSO users, a grant is a manual override of the role from the identity provider. The identity provider in Wiz must allow manual role overrides.
 
-The connector refuses to change users with more than one role assignment, and to change the projects of a user whose project-scoped role covers every project.
+For users with more than one role assignment, the connector refuses role grants and project membership changes. A role revoke removes only that role. The connector also refuses to change the project membership of a user whose project-scoped role covers every project.
 
 `baton-wiz-win` does not support account provisioning.
 
