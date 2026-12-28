@@ -111,12 +111,18 @@ func (c *client) doGraphQL(ctx context.Context, query string, variables map[stri
 	return gqlResp.Errors, nil
 }
 
-// ListUsers retrieves a paginated list of users from Wiz.
+// excludeDeleted is the users filter that leaves out deleted users, which Wiz
+// lists with the role they had.
+func excludeDeleted() map[string]any {
+	return map[string]any{"notEquals": []string{"DELETED"}}
+}
+
+// ListUsers retrieves a paginated list of the users in Wiz that are not deleted.
 // Note: Uses users endpoint which requires read:users permission and includes role and project information.
 func (c *client) ListUsers(ctx context.Context, cursor *string) (*UserConnection, error) {
 	query := `
-		query ListUsers($first: Int, $after: String) {
-			users(first: $first, after: $after) {
+		query ListUsers($first: Int, $after: String, $filterBy: UserFilters) {
+			users(first: $first, after: $after, filterBy: $filterBy) {
 				nodes {
 					id
 					name
@@ -139,7 +145,8 @@ func (c *client) ListUsers(ctx context.Context, cursor *string) (*UserConnection
 	`
 
 	variables := map[string]any{
-		"first": 100,
+		"first":    100,
+		"filterBy": map[string]any{"status": excludeDeleted()},
 	}
 	if cursor != nil && *cursor != "" {
 		variables["after"] = *cursor
@@ -281,7 +288,7 @@ func (c *client) GetUser(ctx context.Context, userID string) (*User, error) {
 	return result.User, nil
 }
 
-// SearchUsers returns one page of the users that match the search text.
+// SearchUsers returns one page of the users that match the search text and are not deleted.
 func (c *client) SearchUsers(ctx context.Context, search, cursor string) (*UserConnection, error) {
 	query := `query SearchUsers($first: Int, $after: String, $filterBy: UserFilters) {
 		users(first: $first, after: $after, filterBy: $filterBy) {
@@ -298,7 +305,7 @@ func (c *client) SearchUsers(ctx context.Context, search, cursor string) (*UserC
 
 	variables := map[string]any{
 		"first":    100,
-		"filterBy": map[string]any{"search": search},
+		"filterBy": map[string]any{"search": search, "status": excludeDeleted()},
 	}
 	if cursor != "" {
 		variables["after"] = cursor

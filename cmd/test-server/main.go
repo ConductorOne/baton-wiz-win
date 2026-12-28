@@ -298,6 +298,8 @@ type user struct {
 	email string
 	rbac  []assignment
 	idp   *assignment
+	// Wiz lists deleted users, but does not return them by ID.
+	deleted bool
 }
 
 type project struct {
@@ -344,6 +346,7 @@ func newState() *state {
 	for n := len(s.users) + 1; n <= generatedRows; n++ {
 		s.users = append(s.users, &user{id: userID(n), email: fmt.Sprintf("user%d@example.com", n), rbac: []assignment{{Role: "GLOBAL_READER"}}})
 	}
+	s.users = append(s.users, &user{id: userID(generatedRows + 1), email: "deleted@example.com", rbac: []assignment{{Role: "GLOBAL_ADMIN"}}, deleted: true})
 	for n := len(s.projects) + 1; n <= generatedRows; n++ {
 		s.projects = append(s.projects, &project{id: projectID(n), name: fmt.Sprintf("Project %d", n)})
 	}
@@ -354,10 +357,22 @@ func (s *state) listUsers(args map[string]any) (object, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	filter, _ := args["filterBy"].(map[string]any)
-	search, _ := filter["search"].(string)
+	var filter struct {
+		Search string `json:"search"`
+		Status struct {
+			NotEquals []string `json:"notEquals"`
+		} `json:"status"`
+	}
+	if err := decodeInput(args["filterBy"], &filter); err != nil {
+		return nil, err
+	}
+	search := filter.Search
+	excludeDeleted := slices.Contains(filter.Status.NotEquals, "DELETED")
 	var nodes []object
 	for _, u := range s.users {
+		if u.deleted && excludeDeleted {
+			continue
+		}
 		if strings.Contains(strings.ToLower(u.email), strings.ToLower(search)) {
 			nodes = append(nodes, s.userObject(u))
 		}
@@ -487,7 +502,7 @@ func (s *state) updateProject(args map[string]any) (object, error) {
 
 func (s *state) findUser(id any) (*user, error) {
 	for _, u := range s.users {
-		if u.id == id {
+		if u.id == id && !u.deleted {
 			return u, nil
 		}
 	}

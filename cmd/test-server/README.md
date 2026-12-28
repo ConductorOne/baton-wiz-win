@@ -14,7 +14,7 @@ Supported operations: `users`, `user`, `projects`, `project`, `userRolesV2`, `us
 
 The Wiz API reference needs a login, so the shapes come from the schema and read-only responses of a real tenant.
 
-- **Seen in Wiz**: field names and nullability, `NOT_FOUND` for a missing user or project, name `N/A` for an unknown role, null projects meaning every project.
+- **Seen in Wiz**: field names and nullability, `NOT_FOUND` for a missing user or project, name `N/A` for an unknown role, null projects meaning every project, deleted users listed with their role unless the `status` filter excludes them.
 - **Not verified**: the effect of the two mutations, their errors for an unknown role or project, and the token endpoint errors. They follow the schema and RFC 6749.
 
 If Wiz behaves differently, change the test server first and then the connector.

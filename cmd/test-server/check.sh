@@ -49,6 +49,7 @@ refused() {
 for type in user project; do
   baton resources --resource-type="$type" --output-format=json | jq --exit-status '.resources | length == 110' >/dev/null
 done
+baton resources --resource-type=user --output-format=json | jq --exit-status 'all(.. | strings; . != "deleted@example.com")' >/dev/null
 
 echo "Revoking the last project leaves no projects, not every project."
 grant norole@example.com role:PROJECT_READER:member
@@ -78,5 +79,9 @@ refused grant tworoles@example.com role:GLOBAL_ADMIN:member
 refused grant admin@example.com "project:$project_1:member"
 expect_rbac tworoles@example.com "[[\"PROJECT_READER\",[\"$project_1\"]],[\"GLOBAL_READER\",null]]"
 expect_rbac admin@example.com '[["GLOBAL_ADMIN",null]]'
+
+echo "Revoking one of several roles keeps the others."
+revoke tworoles@example.com role:PROJECT_READER:member
+expect_rbac tworoles@example.com '[["GLOBAL_READER",null]]'
 
 echo "All checks passed."

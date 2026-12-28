@@ -15,7 +15,6 @@ jobs:
       BATON_WIZ_AUTH_ENDPOINT: http://localhost:8765/oauth/token
       BATON_WIZ_CLIENT_ID: test-client
       BATON_WIZ_CLIENT_SECRET: test-secret
-      PROJECT_1: 00000000-0000-4000-9000-000000000001
       PROJECT_2: 00000000-0000-4000-9000-000000000002
     steps:
       - name: Checkout code

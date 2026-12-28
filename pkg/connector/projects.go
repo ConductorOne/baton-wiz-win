@@ -132,7 +132,10 @@ func (p *projectBuilder) Entitlements(ctx context.Context, res *v2.Resource, _ r
 }
 
 // Grants returns owner and security champion grants from the profile written during List.
+// Each grant carries only the project ID. With the profile, the response would
+// grow with the square of the number of owners and champions.
 func (p *projectBuilder) Grants(ctx context.Context, res *v2.Resource, attr resource.SyncOpAttrs) ([]*v2.Grant, *resource.SyncOpResults, error) {
+	projectResource := &v2.Resource{Id: res.GetId()}
 	var grants []*v2.Grant
 	for _, membership := range []struct {
 		key  string
@@ -146,7 +149,7 @@ func (p *projectBuilder) Grants(ctx context.Context, res *v2.Resource, attr reso
 			if err != nil {
 				return nil, nil, fmt.Errorf("wiz-connector: failed to create user resource ID for %s: %w", membership.slug, err)
 			}
-			grants = append(grants, grant.NewGrant(res, membership.slug, userResource))
+			grants = append(grants, grant.NewGrant(projectResource, membership.slug, userResource))
 		}
 	}
 	return grants, nil, nil
