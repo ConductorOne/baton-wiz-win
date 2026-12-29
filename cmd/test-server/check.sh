@@ -16,6 +16,19 @@ user_rbac() {
     jq -c '[.data.users.nodes[0].rbac[]? | [.role.id, (.assignedProjects | if . == null then null else map(.id) end)]]'
 }
 
+# set_rbac EMAIL ASSIGNMENTS replaces the assignments stored for the user. The
+# test server uses the first one as the effective role.
+set_rbac() {
+  local id
+  id=$(curl -sf "$BATON_WIZ_API_URL" -H 'Authorization: Bearer test-access-token' -d "$(jq -n --arg email "$1" '{
+    query: "query($f: UserFilters) { users(first: 1, filterBy: $f) { nodes { id } } }",
+    variables: {f: {search: $email}}}')" | jq -r '.data.users.nodes[0].id')
+  curl -sf "$BATON_WIZ_API_URL" -H 'Authorization: Bearer test-access-token' -d "$(jq -n --arg id "$id" --argjson rbac "$2" '{
+    query: "mutation UpdateUser($input: UpdateUserInputV2!) { updateUserV2(input: $input) { user { id } } }",
+    variables: {input: {id: $id, patchStrict: {rbac: $rbac}}}}')" |
+    jq --exit-status '.errors == null' >/dev/null
+}
+
 expect_rbac() {
   local got
   got=$(user_rbac "$1")
@@ -79,6 +92,21 @@ refused grant tworoles@example.com role:GLOBAL_ADMIN:member
 refused grant admin@example.com "project:$project_1:member"
 expect_rbac tworoles@example.com "[[\"PROJECT_READER\",[\"$project_1\"]],[\"GLOBAL_READER\",null]]"
 expect_rbac admin@example.com '[["GLOBAL_ADMIN",null]]'
+
+echo "An assignment that is not the effective one is not reported as already revoked."
+project_reader="{\"role\":\"PROJECT_READER\",\"assignedProjects\":[\"$project_1\"]}"
+global_reader='{"role":"GLOBAL_READER"}'
+"$connector"
+set_rbac tworoles@example.com "[$global_reader,$project_reader]"
+refused "$connector" --revoke-grant="project:$project_1:member:user:tworoles@example.com"
+expect_rbac tworoles@example.com "[[\"GLOBAL_READER\",null],[\"PROJECT_READER\",[\"$project_1\"]]]"
+set_rbac tworoles@example.com "[$global_reader,{\"role\":\"PROJECT_READER\"}]"
+refused "$connector" --revoke-grant="project:$project_1:member:user:tworoles@example.com"
+"$connector"
+set_rbac tworoles@example.com "[$project_reader,$global_reader]"
+"$connector" --revoke-grant="role:GLOBAL_READER:member:user:tworoles@example.com"
+expect_rbac tworoles@example.com "[[\"PROJECT_READER\",[\"$project_1\"]]]"
+set_rbac tworoles@example.com "[$project_reader,$global_reader]"
 
 echo "Revoking one of several roles keeps the others."
 revoke tworoles@example.com role:PROJECT_READER:member

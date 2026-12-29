@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 
 	v2 "github.com/conductorone/baton-sdk/pb/c1/connector/v2"
@@ -198,9 +199,6 @@ func (r *roleBuilder) Revoke(ctx context.Context, g *v2.Grant) (annotations.Anno
 		}
 		return nil, err
 	}
-	if current.EffectiveRole.ID != roleID {
-		return annotations.New(&v2.GrantAlreadyRevoked{}), nil
-	}
 
 	remaining := make([]wiz.UserRBACInput, 0, len(current.RBAC))
 	for _, assignment := range current.RBAC {
@@ -209,6 +207,9 @@ func (r *roleBuilder) Revoke(ctx context.Context, g *v2.Grant) (annotations.Anno
 		}
 	}
 	if len(remaining) == len(current.RBAC) {
+		if current.EffectiveRole.ID != roleID {
+			return annotations.New(&v2.GrantAlreadyRevoked{}), nil
+		}
 		return nil, status.Errorf(codes.FailedPrecondition,
 			"wiz-connector: role %q of user %q comes from the identity provider; remove it there", roleID, current.ID)
 	}
@@ -216,6 +217,10 @@ func (r *roleBuilder) Revoke(ctx context.Context, g *v2.Grant) (annotations.Anno
 	updated, err := r.client.UpdateUserRBAC(ctx, current.ID, remaining)
 	if err != nil {
 		return nil, fmt.Errorf("wiz-connector: failed to remove role %q from user %q: %w", roleID, current.ID, err)
+	}
+	if slices.ContainsFunc(updated.RBAC, func(a wiz.UserRBAC) bool { return a.Role.ID == roleID }) {
+		return nil, status.Errorf(codes.FailedPrecondition,
+			"wiz-connector: Wiz accepted the update but role %q is still assigned to user %q", roleID, current.ID)
 	}
 	if updated.EffectiveRole.ID == roleID {
 		return nil, status.Errorf(codes.FailedPrecondition,

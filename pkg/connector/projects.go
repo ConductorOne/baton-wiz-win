@@ -284,7 +284,18 @@ func (p *projectBuilder) removeProjectAssignment(ctx context.Context, userID, pr
 		return false, allProjectsError(current.ID)
 	}
 	if !slices.Contains(assigned, projectID) {
-		return true, nil
+		stored := assignmentWithProject(current.RBAC, projectID)
+		if stored == -1 {
+			everyProject, err := p.hasEveryProjectAssignment(ctx, current.RBAC)
+			if err != nil {
+				return false, err
+			}
+			if everyProject {
+				return false, allProjectsError(current.ID)
+			}
+			return true, nil
+		}
+		assigned = projectIDs(current.RBAC[stored].AssignedProjects)
 	}
 	if len(current.RBAC) == 0 {
 		return false, status.Errorf(codes.FailedPrecondition,
@@ -300,9 +311,39 @@ func (p *projectBuilder) removeProjectAssignment(ctx context.Context, userID, pr
 	if err != nil {
 		return false, fmt.Errorf("wiz-connector: failed to remove project %q from user %q: %w", projectID, current.ID, err)
 	}
+	if assignmentWithProject(updated.RBAC, projectID) != -1 {
+		return false, status.Errorf(codes.FailedPrecondition,
+			"wiz-connector: Wiz accepted the update but project %q is still assigned to user %q", projectID, current.ID)
+	}
 	if slices.Contains(projectIDs(updated.EffectiveAssignedProjects), projectID) {
 		return false, status.Errorf(codes.FailedPrecondition,
 			"wiz-connector: Wiz accepted the update but user %q still has project %q; check whether SSO manages this user's projects", current.ID, projectID)
+	}
+	return false, nil
+}
+
+// assignmentWithProject returns the index of the assignment that lists the
+// project, or -1.
+func assignmentWithProject(rbac []wiz.UserRBAC, projectID string) int {
+	return slices.IndexFunc(rbac, func(a wiz.UserRBAC) bool {
+		return slices.Contains(projectIDs(a.AssignedProjects), projectID)
+	})
+}
+
+// hasEveryProjectAssignment looks for a project-scoped role with nil projects.
+// Global roles have nil projects too, so the role has to be read.
+func (p *projectBuilder) hasEveryProjectAssignment(ctx context.Context, rbac []wiz.UserRBAC) (bool, error) {
+	for _, assignment := range rbac {
+		if assignment.AssignedProjects != nil {
+			continue
+		}
+		role, err := p.client.GetUserRole(ctx, assignment.Role.ID)
+		if err != nil {
+			return false, fmt.Errorf("wiz-connector: failed to get role %q: %w", assignment.Role.ID, err)
+		}
+		if role.IsProjectScoped {
+			return true, nil
+		}
 	}
 	return false, nil
 }
