@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"sync"
 
 	v2 "github.com/conductorone/baton-sdk/pb/c1/connector/v2"
 	"github.com/conductorone/baton-sdk/pkg/annotations"
@@ -22,14 +23,18 @@ type Connector struct {
 	// (see userBuilder.Grants).
 	syncRoles    bool
 	syncProjects bool
+
+	// updateMu is shared by the role and project builders. Updates replace whole
+	// lists, so concurrent tasks could overwrite each other.
+	updateMu sync.Mutex
 }
 
 // ResourceSyncers returns a ResourceSyncer for each resource type that should be synced from the upstream service.
 func (c *Connector) ResourceSyncers(ctx context.Context) []connectorbuilder.ResourceSyncerV2 {
 	return []connectorbuilder.ResourceSyncerV2{
 		newUserBuilder(c.client, c.syncRoles, c.syncProjects),
-		newRoleBuilder(c.client),
-		newProjectBuilder(c.client),
+		newRoleBuilder(c.client, &c.updateMu),
+		newProjectBuilder(c.client, &c.updateMu),
 	}
 }
 

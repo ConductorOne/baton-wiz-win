@@ -12,6 +12,8 @@ Check out [Baton](https://github.com/conductorone/baton-sdk) to learn more the p
 - **OAuth2 Credentials**: Create an OAuth2 client in Wiz with the following permissions:
   - `read:users` - To sync user information
   - `read:projects` - To sync project/workspace information
+  - `admin:users` - Only for provisioning: to assign roles and project membership
+  - `admin:projects` - Only for provisioning: to assign project owners and security champions
 - **API Endpoints**: You'll need both the GraphQL API URL and the OAuth2 token endpoint for your Wiz region
 
 # Getting Started
@@ -64,7 +66,21 @@ baton resources
 - **Roles**: Wiz permission levels (Admin, Editor, Viewer, etc.) with member entitlements
 - **Projects**: Wiz projects/workspaces with membership entitlements
 
-`baton-wiz-win` does not currently support account provisioning or entitlement provisioning.
+`baton-wiz-win` supports entitlement provisioning (run with `--provisioning`):
+
+| Entitlement | Grant | Revoke |
+| --- | --- | --- |
+| `role:<id>:member` | Sets the user's role. Replaces the role assigned before. | Removes the role assigned in Wiz. The user goes back to the role from the identity provider, or to no role. Fails if the user still has the role from the identity provider. |
+| `project:<id>:member` | Adds the project to the user's assigned projects. Refused for users with a global role, which already covers every project. | Removes the project from the user's assigned projects. Fails if the project comes only from the identity provider. |
+| `project:<id>:owner` / `project:<id>:champion` | Adds the user to the project's owners / security champions. | Removes the user from that list. |
+
+For SSO users, a grant is a manual override of the role from the identity provider. The identity provider in Wiz must allow manual role overrides.
+
+For users with more than one role assignment, the connector refuses role grants and project membership changes. A role revoke removes only that role. The connector also refuses to change the project membership of a user whose project-scoped role covers every project.
+
+Access to a project folder also covers the projects inside it. Sync shows only the access to the folder, and a revoke of a project inside it does not remove the access that comes from the folder.
+
+`baton-wiz-win` does not support account provisioning.
 
 # Contributing, Support and Issues
 

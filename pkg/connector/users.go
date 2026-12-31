@@ -12,6 +12,8 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+const profileUserIDKey = "user_id"
+
 type userBuilder struct {
 	client wiz.Client
 
@@ -74,12 +76,15 @@ func (u *userBuilder) List(ctx context.Context, parentResourceID *v2.ResourceId,
 
 		// Store role ID and project IDs in profile for use in Grants()
 		// This avoids having to query all users again when generating grants
-		profile := make(map[string]interface{})
+		profile := make(map[string]any)
+		if user.ID != "" {
+			profile[profileUserIDKey] = user.ID
+		}
 		if user.EffectiveRole.ID != "" {
 			profile["role_id"] = user.EffectiveRole.ID
 		}
 
-		projectIDs := make([]interface{}, 0, len(user.EffectiveAssignedProjects))
+		projectIDs := make([]any, 0, len(user.EffectiveAssignedProjects))
 		for _, project := range user.EffectiveAssignedProjects {
 			projectIDs = append(projectIDs, project.ID)
 		}
@@ -108,13 +113,12 @@ func (u *userBuilder) List(ctx context.Context, parentResourceID *v2.ResourceId,
 		users = append(users, userResource)
 	}
 
-	// Prepare the sync results with next page token if there are more pages
-	syncResults := &resource.SyncOpResults{}
-	if resp.PageInfo.HasNextPage {
-		syncResults.NextPageToken = resp.PageInfo.EndCursor
+	next, err := wiz.NextPageToken(resp.PageInfo)
+	if err != nil {
+		return nil, nil, fmt.Errorf("wiz-connector: failed to list users: %w", err)
 	}
 
-	return users, syncResults, nil
+	return users, &resource.SyncOpResults{NextPageToken: next}, nil
 }
 
 // Entitlements returns an empty slice for users as they don't have child entitlements.

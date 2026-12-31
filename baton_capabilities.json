@@ -14,6 +14,15 @@
             "permissions": [
               {
                 "permission": "read:projects"
+              },
+              {
+                "permission": "read:users"
+              },
+              {
+                "permission": "admin:users"
+              },
+              {
+                "permission": "admin:projects"
               }
             ]
           },
@@ -23,12 +32,22 @@
         ]
       },
       "capabilities": [
-        "CAPABILITY_SYNC"
+        "CAPABILITY_SYNC",
+        "CAPABILITY_PROVISION"
       ],
       "permissions": {
         "permissions": [
           {
             "permission": "read:projects"
+          },
+          {
+            "permission": "read:users"
+          },
+          {
+            "permission": "admin:users"
+          },
+          {
+            "permission": "admin:projects"
           }
         ]
       }
@@ -46,6 +65,9 @@
             "permissions": [
               {
                 "permission": "read:users"
+              },
+              {
+                "permission": "admin:users"
               }
             ]
           },
@@ -55,12 +77,16 @@
         ]
       },
       "capabilities": [
-        "CAPABILITY_SYNC"
+        "CAPABILITY_SYNC",
+        "CAPABILITY_PROVISION"
       ],
       "permissions": {
         "permissions": [
           {
             "permission": "read:users"
+          },
+          {
+            "permission": "admin:users"
           }
         ]
       }
@@ -99,6 +125,7 @@
     }
   ],
   "connectorCapabilities": [
+    "CAPABILITY_PROVISION",
     "CAPABILITY_SYNC"
   ],
   "credentialDetails": {}

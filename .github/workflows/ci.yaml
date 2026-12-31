@@ -7,24 +7,57 @@ on:
       - main
 jobs:
   test:
-    if: false  # Remove this line to enable integration tests
     runs-on: ubuntu-latest
+    env:
+      BATON_LOG_LEVEL: debug
+      # Credentials and IDs of the mock Wiz API in cmd/test-server.
+      BATON_WIZ_API_URL: http://localhost:8765/graphql
+      BATON_WIZ_AUTH_ENDPOINT: http://localhost:8765/oauth/token
+      BATON_WIZ_CLIENT_ID: test-client
+      BATON_WIZ_CLIENT_SECRET: test-secret
+      PROJECT_2: 00000000-0000-4000-9000-000000000002
     steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
       - name: Install Go
         uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - name: Checkout code
-        uses: actions/checkout@v6
-      # Build the connector binary, then run sync-test.
-      # Configure with valid entitlement/principal IDs.
-      # Add additional test jobs as needed.
       - name: Build baton-wiz-win
         run: go build ./cmd/baton-wiz-win
-      - name: Test connector syncing
+      - name: Build test server
+        run: go build ./cmd/test-server
+      - name: Start test server
+        run: |
+          ./test-server &
+          curl -sf --retry 10 --retry-delay 1 --retry-connrefused http://localhost:8765/health
+      - name: Grant and revoke a role
         uses: ConductorOne/github-workflows/actions/sync-test@v4
         with:
           connector: ./baton-wiz-win
-          baton-entitlement: '<entitlement-id>'
-          baton-principal: '<principal-id>'
-          baton-principal-type: 'user'
+          baton-entitlement: role:PROJECT_READER:member
+          baton-principal: norole@example.com
+          baton-principal-type: user
+      - name: Grant and revoke project membership
+        uses: ConductorOne/github-workflows/actions/sync-test@v4
+        with:
+          connector: ./baton-wiz-win
+          baton-entitlement: project:${{ env.PROJECT_2 }}:member
+          baton-principal: norole@example.com
+          baton-principal-type: user
+      - name: Grant and revoke project owner
+        uses: ConductorOne/github-workflows/actions/sync-test@v4
+        with:
+          connector: ./baton-wiz-win
+          baton-entitlement: project:${{ env.PROJECT_2 }}:owner
+          baton-principal: norole@example.com
+          baton-principal-type: user
+      - name: Grant and revoke security champion
+        uses: ConductorOne/github-workflows/actions/sync-test@v4
+        with:
+          connector: ./baton-wiz-win
+          baton-entitlement: project:${{ env.PROJECT_2 }}:champion
+          baton-principal: norole@example.com
+          baton-principal-type: user
+      - name: Check pagination and access scope
+        run: ./cmd/test-server/check.sh ./baton-wiz-win

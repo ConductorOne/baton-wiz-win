@@ -6,17 +6,19 @@ While developing the connector, please fill out this form. This information is n
 
    The connector syncs the following resources from Wiz:
    
-   * **Users** - User accounts from the `userAccounts` GraphQL endpoint. Includes user email, name, and ID. Note: The `users` endpoint is not accessible with service account authentication.
+   * **Users** - User accounts from the `users` GraphQL query. Includes user email, name, effective role, and assigned projects. Role grants and project member grants come from these fields.
    
-   * **Roles** - User roles from the `userRolesV2` GraphQL endpoint. Includes role name, description, scopes, whether it's built-in, and project-scoped status. Note: Role-to-user grant mappings are not available due to API limitations with service accounts.
+   * **Roles** - User roles from the `userRolesV2` GraphQL query. Includes role name, description, scopes, whether it's built-in, and project-scoped status.
    
    * **Projects** - Wiz projects/workspaces from the `projects` GraphQL endpoint. Includes project name, description, project owners, and security champions. Creates grants for project owners and security champions (matched by email).
    
-   * **Security Insights** - Wiz security issues from the `issues` GraphQL endpoint, filtered to only include issues affecting `USER_ACCOUNT` or `SERVICE_ACCOUNT` entities (~14% of total issues). Uses the `SecurityInsightTrait` annotation to link Wiz findings to external cloud resources (AWS, Azure, GCP) via their external IDs (e.g., AWS ARNs). This enables ConductorOne's Uplift system to match security findings to IAM resources synced from other connectors (baton-aws, baton-azure, etc.).
-
 2. Can the connector provision any resources? If so, which ones? 
 
-   No, the connector does not support provisioning. It is read-only.
+   Yes, entitlements only (no account provisioning):
+
+   * **Role member** - Grant sets the user's role assignment (`updateUserV2`, `rbac`). Revoke removes it, and the user goes back to the role from the identity provider or to no role.
+   * **Project member** - Grant/revoke adds or removes the project from the user's assigned projects in `rbac` (`updateUserV2`). Refused for users with a global role.
+   * **Project owner / security champion** - Grant/revoke adds or removes the user from `projectOwners` / `securityChampions` (`updateProject`).
 
 ## Connector credentials 
 
@@ -49,16 +51,14 @@ While developing the connector, please fill out this form. This information is n
    
    Yes, the service account must have the following permissions:
    
-   * `read:users` - Required to sync user accounts via the `userAccounts` endpoint
-   * `read:projects` - Required to sync projects and project memberships
-   * `read:roles` - Required to sync user roles via the `userRolesV2` endpoint
-   * `read:security_issues` or `read:issues` - Required to sync security insights/findings
+   * `read:users` - Required to sync users, role grants, and project members
+   * `read:projects` - Required to sync projects, project owners, and security champions
    
-   Note: The exact permission names may vary. In Wiz, these are typically granted by selecting "Read" access for Users, Projects, Roles, and Issues when creating the service account.
+   Note: The exact permission names may vary. Check them in the Wiz service account settings.
    
    **Is the list of scopes or permissions different to sync (read) versus provision (read-write)?**
    
-   No, the connector is read-only and does not support provisioning. Only read permissions are needed.
+   Yes. Sync needs only read permissions. Provisioning also needs `admin:users` (roles and project membership) and `admin:projects` (project owners and security champions).
    
    **What level of access or permissions does the user need in order to create the credentials?**
    
@@ -71,22 +71,10 @@ While developing the connector, please fill out this form. This information is n
 
 ## Known Limitations
 
-The connector has the following known limitations due to Wiz API restrictions when using service account authentication:
+The connector has the following known limitations:
 
-1. **No Role Grants**: The connector cannot determine which users have which roles because:
-   - The `users` endpoint (which contains `effectiveRole`) is not accessible to service accounts
-   - The `userAccounts` endpoint does not include role information
-   - Therefore, role resources are synced but no grants are created
-
-2. **Limited Project Grants**: The connector can only sync project owners and security champions, not all project members:
-   - The `projects` endpoint only exposes `projectOwners` and `securityChampions` fields
-   - Full project membership data (`effectiveAssignedProjects`) is only available from the `users` endpoint, which is inaccessible to service accounts
-   - This means you can see who owns/champions a project, but not all users who have access to it
-
-3. **User ID Inconsistency**: Wiz returns different user IDs for the same user across different endpoints:
+1. **User ID Inconsistency**: Wiz returns different user IDs for the same user across different endpoints:
    - The connector uses email addresses as the canonical user identifier to work around this
    - Users without email addresses are skipped during sync
 
-4. **IAM-Focused Security Insights**: Security insights are filtered to only include issues affecting user principals (USER_ACCOUNT and SERVICE_ACCOUNT entities):
-   - Infrastructure issues (VPCs, buckets, regions, etc.) are excluded
-   - This is intentional to focus on identity-related security risks relevant to IAM governance  
+2. **Project folders**: a user with access to a project folder also has access to the projects inside it. The connector syncs only the direct assignment, so revoking a project inside the folder does not remove the access that comes from the folder

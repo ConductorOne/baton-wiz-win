@@ -8,8 +8,9 @@ type PageInfo struct {
 
 // UserRoleRef represents a reference to a user's role.
 type UserRoleRef struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	IsProjectScoped bool   `json:"isProjectScoped"`
 }
 
 // ProjectRef represents a reference to a project assigned to a user.
@@ -25,6 +26,28 @@ type User struct {
 	Name                      string       `json:"name"`
 	EffectiveRole             UserRoleRef  `json:"effectiveRole"`
 	EffectiveAssignedProjects []ProjectRef `json:"effectiveAssignedProjects"`
+	RBAC                      []UserRBAC   `json:"rbac"`
+}
+
+// UserRBAC is a role assigned to a user in Wiz. It is empty for a user whose
+// role comes only from the identity provider.
+type UserRBAC struct {
+	Role                 UserRoleRef      `json:"role"`
+	AssignedProjects     []ProjectRef     `json:"assignedProjects"`
+	AssignedTenantGroups []TenantGroupRef `json:"assignedTenantGroups"`
+}
+
+// TenantGroupRef represents a reference to a tenant group.
+type TenantGroupRef struct {
+	ID string `json:"id"`
+}
+
+// UserRBACInput is a role assignment sent to Wiz. Nil AssignedProjects means
+// every project; an empty list means none.
+type UserRBACInput struct {
+	Role                 string   `json:"role"`
+	AssignedProjects     []string `json:"assignedProjects"`
+	AssignedTenantGroups []string `json:"assignedTenantGroups,omitempty"`
 }
 
 // UserConnection represents a paginated list of users.
@@ -49,25 +72,19 @@ type UserRoleConnection struct {
 	PageInfo PageInfo   `json:"pageInfo"`
 }
 
-// ProjectOwner represents an owner of a project.
-type ProjectOwner struct {
-	ID    string `json:"id"`
-	Email string `json:"email"`
-}
-
-// SecurityChampion represents a security champion for a project.
-type SecurityChampion struct {
+// ProjectMember represents an owner or a security champion of a project.
+type ProjectMember struct {
 	ID    string `json:"id"`
 	Email string `json:"email"`
 }
 
 // Project represents a Wiz project/workspace.
 type Project struct {
-	ID                string             `json:"id"`
-	Name              string             `json:"name"`
-	Description       string             `json:"description"`
-	ProjectOwners     []ProjectOwner     `json:"projectOwners"`
-	SecurityChampions []SecurityChampion `json:"securityChampions"`
+	ID                string          `json:"id"`
+	Name              string          `json:"name"`
+	Description       string          `json:"description"`
+	ProjectOwners     []ProjectMember `json:"projectOwners"`
+	SecurityChampions []ProjectMember `json:"securityChampions"`
 }
 
 // ProjectConnection represents a paginated list of projects.
@@ -78,13 +95,16 @@ type ProjectConnection struct {
 
 // GraphQL response wrapper types.
 type graphQLResponse struct {
-	Data   interface{}    `json:"data"`
+	Data   any            `json:"data"`
 	Errors []graphQLError `json:"errors,omitempty"`
 }
 
 type graphQLError struct {
-	Message string        `json:"message"`
-	Path    []interface{} `json:"path,omitempty"`
+	Message    string `json:"message"`
+	Path       []any  `json:"path,omitempty"`
+	Extensions struct {
+		Code string `json:"code,omitempty"`
+	} `json:"extensions,omitempty"`
 }
 
 // Specific response types for each query.
